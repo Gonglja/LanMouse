@@ -9,6 +9,18 @@ CGO_ENABLED ?= 0
 GOMOBILE ?= gomobile
 ANDROID_HOME ?= $(LOCALAPPDATA)/Android/Sdk
 ANDROID_JAVA_HOME ?= $(LOCALAPPDATA)/Programs/Android Studio/jbr
+# gomobile drops the inherited environment when it shells out to `go`/`javac`,
+# so the active Go toolchain and the JDK must be reachable through PATH.
+# Under Git Bash/MSYS (Windows) PATH entries must be POSIX-style to be visible to
+# the child processes, hence the cygpath conversion when it is available.
+HAS_CYGPATH := $(if $(filter Windows_NT,$(OS)),$(shell command -v cygpath 2>/dev/null))
+ifneq ($(HAS_CYGPATH),)
+TO_POSIX = $(shell cygpath -u "$(1)")
+else
+TO_POSIX = $(1)
+endif
+GO_TOOLCHAIN_BIN := $(call TO_POSIX,$(subst \,/,$(shell $(GO) env GOROOT))/bin)
+ANDROID_JAVA_BIN := $(call TO_POSIX,$(subst \,/,$(ANDROID_JAVA_HOME)))/bin
 JAVAPKG ?= com.lanmouse
 
 BINARIES := lan-mouse-core lan-mouse-daemon lan-mouse-gui lan-mouse
@@ -48,12 +60,17 @@ $(OUTDIR)/lan-mouse-gui$(EXE): FORCE
 	@mkdir -p $(OUTDIR)
 	$(GO) build -ldflags "$(strip $(GUI_SUBSYSTEM) $(LDFLAGS))" -o $@ ./cmd/lan-mouse-gui
 
+# Desktop matrix plus the Android release APK (dist/lan-mouse-<version>-android.apk).
+# Android requires gomobile, the Android SDK and a JDK; see ANDROID_HOME /
+# ANDROID_JAVA_HOME above.
 build-all:
 	@set -e; for p in $(PLATFORMS); do \
 		os=$${p%/*}; arch=$${p#*/}; \
 		echo "==> $$os/$$arch"; \
 		$(MAKE) --no-print-directory build GOOS=$$os GOARCH=$$arch; \
 	done
+	@echo "==> android"
+	$(MAKE) --no-print-directory android-dist
 
 # Package one platform's binaries into dist/lan-mouse-<version>-<os>-<arch>.zip
 # and record its SHA-256 in dist/checksums.txt.
@@ -61,8 +78,13 @@ dist: build
 	GOOS= GOARCH= $(GO) run ./tools/dist -version "$(VERSION)" -goos "$(GOOS)" -goarch "$(GOARCH)" -bin "$(OUTDIR)" -out "$(DISTDIR)"
 
 mobile-aar:
+	@ls "$(ANDROID_JAVA_BIN)"/javac* >/dev/null 2>&1 || { \
+		echo "javac not found in '$(ANDROID_JAVA_BIN)'; set ANDROID_JAVA_HOME to a JDK 17 installation"; \
+		exit 1; \
+	}
 	@mkdir -p android/app/libs
-	ANDROID_HOME="$(ANDROID_HOME)" JAVA_HOME="$(ANDROID_JAVA_HOME)" PATH="$(ANDROID_JAVA_HOME)/bin:$$PATH" $(GOMOBILE) bind -target=android -androidapi 26 -javapkg=$(JAVAPKG) -o android/app/libs/mobile.aar ./mobile
+	@rm -f android/app/libs/mobile.aar
+	ANDROID_HOME="$(ANDROID_HOME)" JAVA_HOME="$(ANDROID_JAVA_HOME)" PATH="$(GO_TOOLCHAIN_BIN):$(ANDROID_JAVA_BIN):$$PATH" $(GOMOBILE) bind -target=android -androidapi 26 -javapkg=$(JAVAPKG) -o android/app/libs/mobile.aar ./mobile
 
 android: mobile-aar
 	cd android && JAVA_HOME="$(ANDROID_JAVA_HOME)" ANDROID_HOME="$(ANDROID_HOME)" ./gradlew assembleDebug

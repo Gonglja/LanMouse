@@ -45,7 +45,7 @@ Lan Mouse 依据公开的协议报文格式和互操作测试实现该协议，�
 ```bash
 make                      # 编译当前平台
 make build GOOS=linux GOARCH=arm64   # 交叉编译指定平台
-make build-all            # 编译全部平台矩阵
+make build-all            # 编译全部平台矩阵并打包 Android APK 到 dist/
 make test
 make vet
 make clean
@@ -55,6 +55,11 @@ make android-dist VERSION=1.0.0 VERSIONCODE=1       # 构建并打包 Android AP
 
 支持平台矩阵：`windows/amd64`、`windows/arm64`、`linux/amd64`、`linux/arm64`、
 `darwin/amd64`、`darwin/arm64`。
+
+`make build-all` 会构建上述 6 个桌面平台，并额外执行 `android-dist`，输出
+`dist/lan-mouse-<version>-android.apk` 及 `dist/checksums.txt`。Android 部分需要
+本机具备 `gomobile`、Android SDK（`ANDROID_HOME`）与 JDK 17（`ANDROID_JAVA_HOME`）；
+若只需桌面二进制，可只运行 `make build GOOS=... GOARCH=...`。
 
 产物按平台分目录输出，Windows 自动带 `.exe` 后缀：
 

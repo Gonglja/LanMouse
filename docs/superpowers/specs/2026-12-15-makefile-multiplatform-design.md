@@ -20,7 +20,7 @@ Windows 目标自动追加 `.exe` 后缀；`lan-mouse-gui` 在 `GOOS=windows` �
 - `make` / `make build`：编译当前平台，可用 `make build GOOS=linux GOARCH=arm64` 覆盖
 - `make build-all`：矩阵编译
   `windows/amd64`、`windows/arm64`、`linux/amd64`、`linux/arm64`、
-  `darwin/amd64`、`darwin/arm64`
+  `darwin/amd64`、`darwin/arm64`，并追加 `android-dist` 产出 Android APK
 - `make test`、`make vet`
 - `make clean`：删除 `bin/`
 - `make list-platforms`：打印矩阵
@@ -39,7 +39,8 @@ bin/<goos>-<goarch>/lan-mouse[.exe]
 ## 实现要点
 
 - 用 make 模式规则构建，不依赖 shell 循环，兼容 Git Bash / WSL / Linux / macOS。
-- `build-all` 通过递归 `$(MAKE)` 传入 `GOOS/GOARCH`。
+- `build-all` 通过递归 `$(MAKE)` 传入 `GOOS/GOARCH`，最后调用
+  `$(MAKE) android-dist` 构建并打包 Android APK（依赖 gomobile、Android SDK、JDK）。
 - `build.ps1` 同步支持 `-GOOS`/`-GOARCH` 参数，输出到同一目录布局。
 - 不产出压缩包（YAGNI）。
 
@@ -47,5 +48,6 @@ bin/<goos>-<goarch>/lan-mouse[.exe]
 
 - 宿主 `make build` 成功。
 - `make build GOOS=linux GOARCH=arm64` 等交叉编译成功。
-- `make build-all` 生成 6 个平台目录，每个目录 4 个二进制（Windows 带 `.exe`）。
+- `make build-all` 生成 6 个平台目录，每个目录 4 个二进制（Windows 带 `.exe`），
+  并产出 `dist/lan-mouse-<version>-android.apk`。
 - `make test`、`make vet` 通过。
