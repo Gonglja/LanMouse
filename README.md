@@ -28,13 +28,34 @@
 
 ## 构建
 
+使用 Make（Git Bash / WSL / Linux / macOS）：
+
+```bash
+make                      # 编译当前平台
+make build GOOS=linux GOARCH=arm64   # 交叉编译指定平台
+make build-all            # 编译全部平台矩阵
+make test
+make vet
+make clean
+```
+
+支持平台矩阵：`windows/amd64`、`windows/arm64`、`linux/amd64`、`linux/arm64`、
+`darwin/amd64`、`darwin/arm64`。
+
+产物按平台分目录输出，Windows 自动带 `.exe` 后缀：
+
+```
+bin/<goos>-<goarch>/lan-mouse-core[.exe]
+bin/<goos>-<goarch>/lan-mouse-daemon[.exe]
+bin/<goos>-<goarch>/lan-mouse-gui[.exe]
+bin/<goos>-<goarch>/lan-mouse[.exe]
+```
+
+Windows PowerShell 也可用 `build.ps1`（支持 `-GOOS` / `-GOARCH`）：
+
 ```powershell
-go build ./...
-go test ./...
-go build -o bin/lan-mouse-core.exe ./cmd/lan-mouse-core
-go build -o bin/lan-mouse-daemon.exe ./cmd/lan-mouse-daemon
-go build -ldflags="-H=windowsgui" -o bin/lan-mouse-gui.exe ./cmd/lan-mouse-gui
-go build -o bin/lan-mouse.exe ./cmd/lan-mouse
+.\build.ps1
+.\build.ps1 -GOOS linux -GOARCH arm64
 ```
 
 ## 运行
