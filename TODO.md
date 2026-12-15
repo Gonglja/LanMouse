@@ -9,3 +9,6 @@
 - [x] 规格自审
 - [x] 用户审阅规格
 - [x] 进入实现计划（writing-plans）
+- [x] 执行实现计划（executing-plans）：Task 1-5 全部完成
+- [ ] 人工设备检查（安装 app-debug.apk 核对浅/深色与各状态）
+- [ ] 合并分支 feat/android-ui-redesign
