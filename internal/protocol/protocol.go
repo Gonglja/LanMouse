@@ -24,6 +24,9 @@ const (
 	KeepAlivesUntilDeath        = 3.0
 	ClipboardChunkSize          = 512 * 1024
 	ClipboardEnd                = 2
+	MaxClipboardSize            = 100 << 20
+	MaxFileClipboardSize        = 16 << 30
+	FileChunkSize               = 512 << 10
 )
 
 // Message codes.
@@ -35,6 +38,7 @@ const (
 	MsgCEnter        = "CINN"
 	MsgCLeave        = "COUT"
 	MsgCClipboard    = "CCLP"
+	MsgCFileTransfer = "CFTR"
 	MsgCScreenSaver  = "CSEC"
 	MsgCResetOptions = "CROP"
 	MsgCInfoAck      = "CIAK"
@@ -114,6 +118,8 @@ var (
 	OptionDisableLockToComputer      = OptionCode("DLTS")
 	OptionClipboardSharing           = OptionCode("CLPS")
 	OptionClipboardSharingSize       = OptionCode("CLSZ")
+	OptionClipboardFileTransfer      = OptionCode("FCLP")
+	OptionClipboardFileLimit         = OptionCode("FLMT")
 )
 
 // Modifier masks.
@@ -238,6 +244,14 @@ func (w *Writer) U32(v uint32) *Writer {
 	return w
 }
 
+// U64 writes a big-endian 64-bit integer.
+func (w *Writer) U64(v uint64) *Writer {
+	var b [8]byte
+	binary.BigEndian.PutUint64(b[:], v)
+	w.Write(b[:])
+	return w
+}
+
 // String writes a length-prefixed UTF-8/opaque byte string.
 func (w *Writer) String(s string) *Writer { w.U32(uint32(len(s))); w.WriteString(s); return w }
 
@@ -278,6 +292,15 @@ func (r *Reader) U32() (uint32, error) {
 		return 0, err
 	}
 	return binary.BigEndian.Uint32(b[:]), nil
+}
+
+// U64 reads a big-endian 64-bit integer.
+func (r *Reader) U64() (uint64, error) {
+	var b [8]byte
+	if _, err := io.ReadFull(r, b[:]); err != nil {
+		return 0, err
+	}
+	return binary.BigEndian.Uint64(b[:]), nil
 }
 
 // String reads a length-prefixed byte string with a hard limit.
