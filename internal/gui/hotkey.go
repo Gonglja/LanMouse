@@ -106,7 +106,7 @@ func analyzeHotkeys(cfg *dc.Config) []hotkeyRow {
 			rows = append(rows, row)
 			continue
 		}
-		row.Summary = hotkey.RuleSummary(r)
+		row.Summary = localizedRuleSummary(r)
 		var missing []string
 		for _, name := range ruleReferencedComputers(r) {
 			if cfg.Resolve(name) == "" {
@@ -124,6 +124,51 @@ func analyzeHotkeys(cfg *dc.Config) []hotkeyRow {
 		rows = append(rows, row)
 	}
 	return rows
+}
+
+// hotkeyActionShortLabel returns a localized short action name for rule lists.
+func hotkeyActionShortLabel(a hotkey.Action) string {
+	switch a.Kind {
+	case hotkey.ActionSwitchToComputer:
+		return tr("hotkey.switchToScreen") + " " + a.Computer
+	case hotkey.ActionSwitchInDirection:
+		return tr("hotkey.switchInDirection") + " " + a.Direction.Name()
+	case hotkey.ActionSwitchToNext:
+		return tr("hotkey.switchToNext")
+	case hotkey.ActionSwitchToPrevious:
+		return tr("hotkey.switchToPrevious")
+	case hotkey.ActionLockCursor:
+		mode := a.LockMode
+		if mode == "" {
+			mode = "toggle"
+		}
+		return tr("hotkey.lockCursor") + " (" + mode + ")"
+	case hotkey.ActionToggleCursor:
+		return tr("hotkey.toggleCursor")
+	case hotkey.ActionToggleEnabled:
+		return tr("hotkey.toggleEnabled")
+	case hotkey.ActionKeystroke, hotkey.ActionKeyDown, hotkey.ActionKeyUp:
+		return tr("hotkey.sendKeys") + " " + hotkey.FormatAction(a)
+	case hotkey.ActionMouseButton, hotkey.ActionMouseDown, hotkey.ActionMouseUp:
+		return tr("hotkey.sendMouse") + " " + hotkey.FormatAction(a)
+	case hotkey.ActionLaunch:
+		return tr("hotkey.launch") + " " + a.Text
+	case hotkey.ActionNotify:
+		return tr("hotkey.notify") + " " + a.Text
+	case hotkey.ActionClipboardClear:
+		return tr("hotkey.clipboardClear")
+	case hotkey.ActionRestartServer:
+		return tr("hotkey.restartServer")
+	}
+	return hotkey.FormatAction(a)
+}
+
+func localizedRuleSummary(r hotkey.Rule) string {
+	parts := make([]string, 0, len(r.Press))
+	for _, a := range r.Press {
+		parts = append(parts, hotkeyActionShortLabel(a))
+	}
+	return hotkey.FormatCondition(r.Condition) + " → " + strings.Join(parts, ", ")
 }
 
 // comboFromShortcut converts a recorded MyGO shortcut into lan-mouse combo syntax.
