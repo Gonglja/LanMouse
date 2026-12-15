@@ -254,8 +254,8 @@ func (a *App) applyLayoutToConfig() {
 	}
 	if cur == nil || err != nil {
 		cur = dc.New()
-		for _, line := range a.hotkeyLines.Peek() {
-			if h, e := parseHotkeyRule(line); e == nil {
+		for _, line := range hotkeyLinesOf(a.hotkeyRows.Peek()) {
+			if h, e := dc.ParseHotkeyRule(line); e == nil {
 				cur.Hotkeys = append(cur.Hotkeys, h)
 			}
 		}

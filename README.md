@@ -102,6 +102,43 @@ Windows PowerShell 也可用 `build.ps1`（支持 `-GOOS` / `-GOARCH`）：
 与当前生效的设置文件放在同一目录，除非启用了外部配置。
 协议默认端口为 **24800**。
 
+## 快捷键
+
+服务端可在 `server.yaml` 的 `hotkeys` 中配置输入过滤/热键规则，规则语法为
+`条件=动作[,动作];释放动作[,释放动作]`，例如：
+
+```yaml
+hotkeys:
+  - condition: keystroke(Control+Alt+F9)
+    actions: [toggleCursor()]
+  - condition: and(active, screen(laptop))
+    actions: [switchToScreen(host)]
+  - condition: mousebutton(middle)
+    actions: [switchToNextScreen()]
+    release: [notify(released)]
+  - condition: connect(phone)
+    actions: [notify(phone connected)]
+```
+
+支持的条件：`keystroke(组合键)`、`mousebutton(按键)`（别名 `mousepress`）、
+`active`、`screen(电脑名)`、`connected(电脑名)`、`connect(电脑名)`、
+`modifiers(Control+Alt)`，以及布尔组合 `and(...)`、`or(...)`、`not(...)`。
+`modifiers` 为精确匹配；`keystroke` 要求包含所写修饰键。
+
+支持的动作：`switchToScreen(name)`、`switchInDirection(left|right|up|down)`、
+`switchToNextScreen()`、`switchToPreviousScreen()`、
+`lockCursorToScreen(toggle|on|off)`、`toggleCursor()`、`toggleEnabled()`、
+`keystroke(combo)`、`keydown/keyup`、`mousebutton/mousedown/mouseup`、
+`launch(command)`、`notify(text)`、`clipboardClear()`、`restartServer()`。
+
+- 热键由服务端监听，即使当前正在控制对端也生效；命中的触发事件不会转发给对端。
+- 释放动作按触发键/鼠标按钮精确匹配，多条规则可同时处于按下状态。
+- `toggleEnabled()` 可临时暂停/恢复全部热键（它自身仍可再次触发）。
+- 规则按列表顺序优先，首条命中生效；单条规则可设 `enabled: false` 停用。
+- 未知函数、非法键名/方向/参数会在加载时报错并跳过该条规则，其余规则正常生效。
+- GUI 快捷键页支持按键录制、结构化动作选择、规则编辑/启停/排序以及冲突与
+  无效提示；保存后若服务端正运行会热重载 `server.yaml`。
+
 ## Android 客户端
 
 `android/` 是 Android 副屏客户端（secondary，minSdk 26）。它通过

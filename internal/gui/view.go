@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/lan-mouse/lan-mouse/internal/hotkey"
 	"github.com/lan-mouse/lan-mouse/internal/version"
 )
 
@@ -391,37 +392,100 @@ func (a *App) layoutView() {
 }
 
 func (a *App) hotkeysView() {
-	card(tr("Add input-filter rule"), func() {
-		ui.Text(tr("Hotkey rules are stored in server.yaml, such as keystroke(Control+Alt+F9)=toggleCursor(). The optional release part runs when the keys are released.")).Style(mutedStyle)
+	card(tr("Hotkey editor"), func() {
+		ui.Text(tr("Record a shortcut or edit the condition expression, such as keystroke(Control+Alt+F9) or and(active, screen(laptop)). Rules are stored in server.yaml.")).Style(mutedStyle)
 		ui.Form(func() {
-			ui.Field(tr("Condition"), func() {
+			ui.Field(tr("Hotkey condition"), func() {
 				ui.TextInput(a.hotkeyCondition).Placeholder("keystroke(Control+Alt+F9)").Label(tr("Hotkey condition"))
 			})
-			ui.Field(tr("Action"), func() { ui.TextInput(a.hotkeyAction).Placeholder("switchToScreen(laptop)").Label(tr("Hotkey action")) })
+			ui.Field(tr("Record shortcut"), func() {
+				ui.ShortcutRecorder(a.hotkeyRecorder).Label(tr("Record shortcut")).Validate(func(k ui.KeyShortcut) error {
+					if k.IsZero() {
+						return nil
+					}
+					combo := comboFromShortcut(k)
+					if _, _, err := hotkey.CompileLine("keystroke(" + combo + ")=notify(x)"); err != nil {
+						return err
+					}
+					a.hotkeyCondition.Set("keystroke(" + combo + ")")
+					return nil
+				})
+			})
+			ui.Field(tr("Mouse trigger"), func() {
+				ui.Row().Style(rowStyle).Children(func() {
+					for _, btn := range []string{"left", "middle", "right"} {
+						label := btn
+						secondaryAction(label, nil, func() { a.hotkeyCondition.Set("mousebutton(" + label + ")") })
+					}
+				})
+			})
+			ui.Field(tr("Action type"), func() {
+				ui.Select(a.hotkeyActionKind, hotkeyActionKindList()).Label(tr("Action type"))
+			})
+			ui.Field(tr("Action parameter"), func() {
+				ui.TextInput(a.hotkeyActionParam).Placeholder(tr("computer, direction, key, command or text")).Label(tr("Action parameter"))
+			})
+			ui.Field(tr("Actions"), func() {
+				ui.Row().Style(rowStyle).Children(func() {
+					ui.TextInput(a.hotkeyActions).Placeholder("switchToScreen(laptop)").Label(tr("Hotkey action")).Style(s.Grow(1))
+					secondaryAction(tr("Add action"), nil, a.addHotkeyAction)
+				})
+			})
 			ui.Field(tr("On release"), func() {
 				ui.TextInput(a.hotkeyRelease).Placeholder(tr("optional release actions")).Label(tr("Release actions"))
 			})
+			a.toggleRow(tr("Enabled"), "", a.hotkeyRuleEnabled)
 		})
 		ui.Row().Style(rowStyle).Children(func() {
-			primaryAction(tr("Add hotkey"), nil, a.addHotkey)
+			primaryAction(tr("Save hotkey"), nil, a.submitHotkey)
+			secondaryAction(tr("New"), nil, a.resetHotkeyForm)
 			secondaryAction(tr("Reload from server config"), nil, a.reloadHotkeysFromConfig)
 			ui.Text(a.notice).Style(s.Grow(1), mutedStyle)
 		})
+		ui.Text(a.hotkeyApplied).Style(mutedStyle)
 	})
 	card(tr("Configured hotkeys"), func() {
-		ui.Show(func() bool { return len(a.hotkeyLines.Get()) == 0 }, func() {
+		ui.Show(func() bool { return len(a.hotkeyRows.Get()) == 0 }, func() {
 			ui.Text(tr("No hotkey rules yet. Add one above, or edit hotkeys in the server configuration.")).Style(mutedStyle)
 		}, func() {
 			ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(8))).Children(func() {
-				ui.For(a.hotkeyLines, func(line string) string { return line }, func(line string) {
-					ui.Row().Style(s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Padding(10, 12), s.Radius(8), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border))).Children(func() {
-						ui.Text(line).Style(s.Grow(1), monoStyle).Selectable()
-						dangerAction(tr("Remove"), func() { a.removeHotkey(line) })
+				ui.For(a.hotkeyRows, func(r hotkeyRow) string { return r.Line }, func(r hotkeyRow) {
+					ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(4), s.Padding(10, 12), s.Radius(8), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border))).Children(func() {
+						ui.Row().Style(s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center))).Children(func() {
+							status := tr("Enabled")
+							if !r.Enabled {
+								status = tr("Disabled")
+							}
+							ui.Text(r.Summary).Style(s.Grow(1), monoStyle).Selectable()
+							ui.Text(status).Style(mutedStyle)
+							line := r.Line
+							idx := a.hotkeyIndexByLine(line)
+							secondaryAction(tr("Enable/Disable"), nil, func() { a.toggleHotkeyByLine(line) })
+							secondaryAction(tr("Edit"), nil, func() { a.editHotkey(idx) })
+							secondaryAction("↑", nil, func() { a.moveHotkey(idx, -1) })
+							secondaryAction("↓", nil, func() { a.moveHotkey(idx, 1) })
+							dangerAction(tr("Remove"), func() { a.removeHotkey(line) })
+						})
+						if r.Error != "" {
+							ui.Text(r.Error).Style(s.TextColor(s.Palette.Danger))
+						}
+						if r.Conflict {
+							ui.Text(tr("Conflicts with another rule using the same trigger.")).Style(s.TextColor(s.Palette.Danger))
+						}
 					})
 				})
 			})
 		})
 	})
+}
+
+func hotkeyActionKindList() []string {
+	return []string{
+		"switchToScreen", "switchInDirection", "switchToNextScreen", "switchToPreviousScreen",
+		"lockCursorToScreen", "toggleCursor", "toggleEnabled",
+		"keystroke", "keydown", "keyup", "mousebutton", "mousedown", "mouseup",
+		"launch", "notify", "clipboardClear", "restartServer",
+	}
 }
 
 func (a *App) settingsView() {

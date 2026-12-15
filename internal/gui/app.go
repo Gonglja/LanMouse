@@ -131,14 +131,20 @@ type App struct {
 	serverConfigPath *ui.Signal[string]
 	running          *ui.Signal[bool]
 	serverConfig     *ui.Signal[string]
-	hotkeyLines      *ui.Signal[[]string]
+	hotkeyRows        *ui.Signal[[]hotkeyRow]
+	hotkeyEditing     *ui.Signal[int]
+	hotkeyCondition   *ui.Signal[string]
+	hotkeyRecorder    *ui.Signal[ui.KeyShortcut]
+	hotkeyActions     *ui.Signal[string]
+	hotkeyActionKind  *ui.Signal[string]
+	hotkeyActionParam *ui.Signal[string]
+	hotkeyRelease     *ui.Signal[string]
+	hotkeyRuleEnabled *ui.Signal[bool]
+	hotkeyApplied     *ui.Signal[string]
 	computers        *ui.Signal[[]string]
 	computerOptions  *ui.Signal[[]string]
 	unplacedOver     *ui.Signal[bool]
 	newComputer      *ui.Signal[string]
-	hotkeyCondition  *ui.Signal[string]
-	hotkeyAction     *ui.Signal[string]
-	hotkeyRelease    *ui.Signal[string]
 	gridCols         *ui.Signal[int]
 	gridRows         *ui.Signal[int]
 	gridCellCount    *ui.Signal[int]
@@ -260,14 +266,20 @@ func (a *App) initSignals() {
 	a.serverConfigPath = ui.NewSignal("")
 	a.running = ui.NewSignal(false)
 	a.serverConfig = ui.NewSignal("")
-	a.hotkeyLines = ui.NewSignalFunc([]string(nil), nil)
+	a.hotkeyRows = ui.NewSignalFunc([]hotkeyRow(nil), nil)
+	a.hotkeyEditing = ui.NewSignal(-1)
+	a.hotkeyCondition = ui.NewSignal("keystroke(Control+Alt+F9)")
+	a.hotkeyRecorder = ui.NewSignal(ui.KeyShortcut{})
+	a.hotkeyActions = ui.NewSignal("toggleCursor()")
+	a.hotkeyActionKind = ui.NewSignal("switchToScreen")
+	a.hotkeyActionParam = ui.NewSignal("")
+	a.hotkeyRelease = ui.NewSignal("")
+	a.hotkeyRuleEnabled = ui.NewSignal(true)
+	a.hotkeyApplied = ui.NewSignal("")
 	a.computers = ui.NewSignalFunc([]string(nil), nil)
 	a.computerOptions = ui.NewSignalFunc([]string{""}, nil)
 	a.unplacedOver = ui.NewSignal(false)
 	a.newComputer = ui.NewSignal("")
-	a.hotkeyCondition = ui.NewSignal("keystroke(Control+Alt+F9)")
-	a.hotkeyAction = ui.NewSignal("toggleCursor()")
-	a.hotkeyRelease = ui.NewSignal("")
 	a.gridCols = ui.NewSignal(5)
 	a.gridRows = ui.NewSignal(3)
 	a.gridCellCount = ui.NewSignal(15)
@@ -739,126 +751,6 @@ func (a *App) writeServerConfig(text string) error {
 	return nil
 }
 
-func formatHotkeyRule(h dc.Hotkey) string {
-	return dc.FormatHotkey(h)
-}
-
-func parseHotkeyRule(line string) (dc.Hotkey, error) {
-	h, err := dc.ParseHotkeyRule(line)
-	if err != nil {
-		return dc.Hotkey{}, fmt.Errorf("%s", tr(err.Error()))
-	}
-	return h, nil
-}
-
-func (a *App) syncHotkeySignalFromText(text string) {
-	cfg, err := dc.Parse(strings.NewReader(text))
-	if err != nil {
-		return
-	}
-	lines := make([]string, 0, len(cfg.Hotkeys))
-	for _, h := range cfg.Hotkeys {
-		lines = append(lines, formatHotkeyRule(h))
-	}
-	a.hotkeyLines.Set(lines)
-}
-
-func (a *App) persistHotkeyValues(lines []string) {
-	v := a.manager.Values
-	if len(lines) == 0 {
-		v.Set("internalConfig/hotkeys/size", "")
-	} else {
-		v.Set("internalConfig/hotkeys/size", strconv.Itoa(len(lines)))
-		for i, line := range lines {
-			v.Set(fmt.Sprintf("internalConfig/hotkeys/%d/hotkey", i+1), line)
-		}
-	}
-	_ = a.manager.Save()
-}
-
-func (a *App) syncHotkeysToConfig(lines []string) error {
-	cfg, err := dc.Parse(strings.NewReader(a.serverConfig.Peek()))
-	if err != nil {
-		return fmt.Errorf(tr("fix the server config first: %w"), err)
-	}
-	cfg.Hotkeys = nil
-	for _, line := range lines {
-		h, err := parseHotkeyRule(line)
-		if err != nil {
-			return err
-		}
-		cfg.Hotkeys = append(cfg.Hotkeys, h)
-	}
-	text := cfg.Format()
-	a.serverConfig.Set(text)
-	if err := a.writeServerConfig(text); err != nil {
-		return err
-	}
-	a.persistHotkeyValues(lines)
-	return nil
-}
-
-func (a *App) addHotkey() {
-	cond := strings.TrimSpace(a.hotkeyCondition.Peek())
-	action := strings.TrimSpace(a.hotkeyAction.Peek())
-	release := strings.TrimSpace(a.hotkeyRelease.Peek())
-	if cond == "" || action == "" {
-		a.notice.Set(tr("Enter both a hotkey condition and an action."))
-		return
-	}
-	line := cond + "=" + action
-	if release != "" {
-		line += ";" + release
-	}
-	if _, err := parseHotkeyRule(line); err != nil {
-		a.notice.Set(err.Error())
-		return
-	}
-	lines := append([]string(nil), a.hotkeyLines.Peek()...)
-	for _, existing := range lines {
-		if strings.EqualFold(strings.TrimSpace(existing), strings.TrimSpace(line)) {
-			a.notice.Set(tr("That hotkey already exists."))
-			return
-		}
-	}
-	lines = append(lines, line)
-	if err := a.syncHotkeysToConfig(lines); err != nil {
-		a.notice.Set(err.Error())
-		return
-	}
-	a.hotkeyLines.Set(lines)
-	a.hotkeyAction.Set("")
-	a.hotkeyRelease.Set("")
-	a.notice.Set(tr("Hotkey added."))
-}
-
-func (a *App) removeHotkey(line string) {
-	lines := append([]string(nil), a.hotkeyLines.Peek()...)
-	out := lines[:0]
-	for _, l := range lines {
-		if !strings.EqualFold(strings.TrimSpace(l), strings.TrimSpace(line)) {
-			out = append(out, l)
-		}
-	}
-	if err := a.syncHotkeysToConfig(out); err != nil {
-		a.notice.Set(err.Error())
-		return
-	}
-	a.hotkeyLines.Set(out)
-	a.notice.Set(tr("Hotkey removed."))
-}
-
-func (a *App) reloadHotkeysFromConfig() {
-	text := a.serverConfig.Peek()
-	cfg, err := dc.Parse(strings.NewReader(text))
-	if err != nil {
-		a.notice.Set(tr("Server config error: ") + err.Error())
-		return
-	}
-	a.syncHotkeySignalFromText(text)
-	a.notice.Set(fmt.Sprintf(tr("Loaded %d hotkey rule(s)."), len(cfg.Hotkeys)))
-}
-
 func (a *App) saveServerConfig() error {
 	raw := a.serverConfig.Peek()
 	cfg, err := dc.Parse(strings.NewReader(raw))
@@ -871,7 +763,7 @@ func (a *App) saveServerConfig() error {
 	}
 	a.serverConfig.Set(text)
 	a.syncHotkeySignalFromText(text)
-	a.persistHotkeyValues(a.hotkeyLines.Peek())
+	a.persistHotkeyValues(a.hotkeyRows.Peek())
 	return nil
 }
 
@@ -1042,8 +934,8 @@ func (a *App) applyGridToConfig() {
 	cur, err = dc.Parse(strings.NewReader(a.serverConfig.Peek()))
 	if err != nil {
 		cur = dc.New()
-		for _, line := range a.hotkeyLines.Peek() {
-			if h, e := parseHotkeyRule(line); e == nil {
+		for _, line := range hotkeyLinesOf(a.hotkeyRows.Peek()) {
+			if h, e := dc.ParseHotkeyRule(line); e == nil {
 				cur.Hotkeys = append(cur.Hotkeys, h)
 			}
 		}
@@ -1211,11 +1103,26 @@ func (a *App) startFromUI(mode string) {
 	go a.startCoreMode(mode)
 }
 
+// restartCoreFromHotkey restarts the core in the current mode after a
+// restartServer hotkey action.
+func (a *App) restartCoreFromHotkey() {
+	mode := a.mode.Peek()
+	if mode == "" {
+		mode = "server"
+	}
+	if a.busy.Swap(true) {
+		return
+	}
+	a.startCoreMode(mode)
+}
+
 func (a *App) startCoreMode(mode string) {
 	defer a.busy.Store(false)
 	a.stopCore()
 	core, err := app.Start(app.Options{
 		Mode: app.Mode(mode), SettingsFile: a.settingsFile, MultiInstance: true, Log: a.log, TrustPrompt: a.confirmPeer,
+		OnNotify:  a.notify,
+		OnRestart: func() { a.restartCoreFromHotkey() },
 	})
 	if err != nil {
 		a.log.Error("core failed to start", "mode", mode, "error", err)
