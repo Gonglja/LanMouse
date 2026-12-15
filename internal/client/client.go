@@ -215,14 +215,12 @@ func (c *Client) handle(conn net.Conn, p []byte) error {
 		x, e1 := r.U16(); y, e2 := r.U16(); seq, e3 := r.U32(); mask, e4 := r.U16()
 		if e1 != nil || e2 != nil || e3 != nil || e4 != nil { return protocol.ErrShortPacket }
 		c.mu.Lock(); c.sequence = seq; c.active = true; c.mu.Unlock()
-		c.setLocalSuppressed(true)
 		if err := c.opts.Input.Enter(mask); err != nil { return err }
 		c.log.Info("entered by server", "x", int(int16(x)), "y", int(int16(y)))
 		return c.opts.Input.MoveCursor(int(int16(x)), int(int16(y)))
 	case "COUT":
 		c.log.Info("left by server")
 		c.mu.Lock(); c.active = false; c.mu.Unlock()
-		c.setLocalSuppressed(false)
 		if err := c.opts.Input.Leave(); err != nil { return err }
 		// Clipboard changes are pushed as they happen by watchClipboard.
 		// Re-sending cached inbound data here would overwrite a newer copy on
@@ -302,10 +300,6 @@ func (c *Client) handleKey(conn net.Conn, p []byte, repeat bool) error {
 	ev := input.KeyEvent{KeyID: uint32(key), Mask: mask, Button: button, Repeat: count, Lang: lang}
 	if repeat { ev.IsRepeat = true }
 	return c.opts.Input.SynthesizeKey(ev)
-}
-
-func (c *Client) setLocalSuppressed(v bool) {
-	if sup, ok := c.opts.Input.(input.Suppressor); ok { sup.SuppressLocal(v) }
 }
 
 func (c *Client) resetOptions() {
