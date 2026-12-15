@@ -14,3 +14,5 @@ android/app/libs/mobile.aar
 android/app/libs/mobile-sources.jar
 
 /dist/
+
+.superpowers/
