@@ -20,6 +20,7 @@ import (
 	"github.com/lan-mouse/lan-mouse/internal/input"
 	"github.com/lan-mouse/lan-mouse/internal/logging"
 	"github.com/lan-mouse/lan-mouse/internal/protocol"
+	"github.com/lan-mouse/lan-mouse/internal/transport"
 	"github.com/lan-mouse/lan-mouse/serverconfig"
 )
 
@@ -33,6 +34,7 @@ type Options struct {
 	Port int
 	ListenAddr string
 	TLSConfig *tls.Config
+	QUIC bool
 	ClipboardEnabled bool
 	MaxClipboardKB int
 	RelativeMoves bool
@@ -88,7 +90,8 @@ func (c *Client) setSequence(seq uint32) { c.clipboardMu.Lock(); c.lastSequence 
 type Server struct {
 	opts Options
 	log *logging.Logger
-	listener net.Listener
+	listener     transport.Listener
+	quicListener transport.Listener
 	configMu sync.RWMutex
 	clientsMu sync.Mutex
 	clients map[string]*Client
@@ -139,12 +142,27 @@ func (s *Server) Start() error {
 		// A bare interface/host (e.g. "0.0.0.0" or "192.168.1.5") inherits the configured port.
 		addr = net.JoinHostPort(addr, fmt.Sprint(s.opts.Port))
 	}
-	ln, err := net.Listen("tcp", addr)
+	ln, err := transport.ListenTCP(addr, s.opts.TLSConfig)
 	if err != nil { return err }
 	s.listener = ln
+	if s.opts.QUIC && s.opts.TLSConfig != nil {
+		host, _, splitErr := net.SplitHostPort(addr)
+		_, port, addrErr := net.SplitHostPort(ln.Addr().String())
+		if splitErr == nil && addrErr == nil {
+			quicAddr := net.JoinHostPort(host, port)
+			qln, qerr := transport.ListenQUIC(quicAddr, s.opts.TLSConfig)
+			if qerr != nil {
+				s.log.Warn("quic listener failed; continuing with TCP only", "address", quicAddr, "error", qerr)
+			} else {
+				s.quicListener = qln
+				go s.acceptLoop(qln)
+				s.log.Info("listening for QUIC clients", "address", qln.Addr().String())
+			}
+		}
+	}
 	s.primary = &Client{Name: s.computerName(), Shape: s.opts.Input.Shape(), Cursor: center(s.opts.Input.Shape()), primary: true}
 	s.active = s.primary
-	go s.acceptLoop()
+	go s.acceptLoop(ln)
 	if ch := s.opts.Input.InputEvents(); ch != nil { go s.inputLoop(ch) }
 	if ch := s.opts.Input.ClipboardChanged(); ch != nil { go s.clipboardLoop(ch) }
 	s.position = center(s.opts.Input.Shape())
@@ -184,6 +202,7 @@ func (s *Server) Stop() error {
 		s.setLocalSuppressed(false)
 		close(s.stop)
 		if s.listener != nil { err = s.listener.Close() }
+		if s.quicListener != nil { _ = s.quicListener.Close() }
 		s.clientsMu.Lock()
 		for _, c := range s.clients {
 			if c.Conn != nil {
@@ -197,21 +216,15 @@ func (s *Server) Stop() error {
 	return err
 }
 
-func (s *Server) acceptLoop() {
+func (s *Server) acceptLoop(ln transport.Listener) {
 	for {
-		conn, err := s.listener.Accept()
+		conn, err := ln.Accept()
 		if err != nil { select { case <-s.stop: return; default: s.log.Warn("accept failed", "error", err); continue } }
 		go s.handleConnection(conn)
 	}
 }
 
-func (s *Server) handleConnection(raw net.Conn) {
-	conn := raw
-	if s.opts.TLSConfig != nil {
-		tc := tls.Server(raw, s.opts.TLSConfig)
-		if err := tc.Handshake(); err != nil { s.log.Warn("tls handshake failed", "error", err); raw.Close(); return }
-		conn = tc
-	}
+func (s *Server) handleConnection(conn net.Conn) {
 	defer conn.Close()
 	// Server sends hello first.
 	if err := protocol.WritePacket(conn, protocol.Hello(s.opts.ProtocolName, protocol.MajorVersion, protocol.MinorVersion)); err != nil { return }

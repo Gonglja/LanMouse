@@ -1,7 +1,9 @@
 package server
 
 import (
+	"context"
 	"net"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -9,6 +11,8 @@ import (
 	"github.com/lan-mouse/lan-mouse/internal/input"
 	"github.com/lan-mouse/lan-mouse/internal/logging"
 	"github.com/lan-mouse/lan-mouse/internal/protocol"
+	"github.com/lan-mouse/lan-mouse/internal/secure"
+	"github.com/lan-mouse/lan-mouse/internal/transport"
 	"github.com/lan-mouse/lan-mouse/serverconfig"
 )
 
@@ -107,4 +111,65 @@ func TestListenAddrInheritsPort(t *testing.T) {
 	conn, err := net.Dial("tcp", s.Addr().String())
 	if err != nil { t.Fatal(err) }
 	_ = conn.Close()
+}
+
+func testQUICServer(t *testing.T) *Server {
+	t.Helper()
+	id, err := secure.LoadOrCreate(filepath.Join(t.TempDir(), "server.pem"), 2048)
+	if err != nil { t.Fatal(err) }
+	cfg := serverconfig.New(); _ = cfg.AddComputer("host"); _ = cfg.AddComputer("client1")
+	tlsCfg := secure.ApplyServer(secure.ServerConfig(id, false), secure.PeerPolicy{Check: false})
+	s := New(Options{
+		Config: cfg, Settings: config.New(), Input: input.NewNoop(),
+		Log: logging.New("error", ""), Port: 0, ListenAddr: "127.0.0.1:0",
+		TLSConfig: tlsCfg, QUIC: true,
+		ClipboardEnabled: true, MaxClipboardKB: 3072,
+	})
+	if err := s.Start(); err != nil { t.Fatal(err) }
+	t.Cleanup(func(){ _ = s.Stop() })
+	return s
+}
+
+func TestQUICHandshake(t *testing.T) {
+	s := testQUICServer(t)
+	id, err := secure.LoadOrCreate(filepath.Join(t.TempDir(), "client.pem"), 2048)
+	if err != nil { t.Fatal(err) }
+	tlsCfg := secure.ApplyClient(secure.ClientConfig(id, false), secure.PeerPolicy{Check: false})
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	conn, err := transport.DialQUIC(ctx, s.Addr().String(), tlsCfg)
+	if err != nil { t.Fatalf("quic dial: %v", err) }
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	p, err := protocol.ReadPacket(conn); if err != nil { t.Fatal(err) }
+	name, major, minor, err := protocol.ParseHello(p)
+	if err != nil || name != "Barrier" || major != 1 || minor != 8 { t.Fatalf("hello: %q %d %d %v", name, major, minor, err) }
+	if err := protocol.WritePacket(conn, protocol.HelloBack(name, 1, 8, "client1")); err != nil { t.Fatal(err) }
+	p, err = protocol.ReadPacket(conn); if err != nil { t.Fatal(err) }
+	if protocol.Code(p) != protocol.MsgQInfo { t.Fatalf("expected QINF, got %q", protocol.Code(p)) }
+	if err := protocol.WritePacket(conn, protocol.Info(0, 0, 1920, 1080, 0, 960, 540)); err != nil { t.Fatal(err) }
+	for {
+		p, err = protocol.ReadPacket(conn); if err != nil { t.Fatal(err) }
+		if protocol.Code(p) == protocol.MsgCInfoAck { break }
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		got := s.Clients()
+		if len(got) == 1 && got[0] == "client1" { return }
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("client not registered, clients = %v", s.Clients())
+}
+
+func TestTCPListenerStaysAvailableWithQUIC(t *testing.T) {
+	s := testQUICServer(t)
+	conn, err := net.Dial("tcp", s.Addr().String())
+	if err != nil { t.Fatalf("tcp dial failed with QUIC enabled: %v", err) }
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	// TCP listener requires TLS, so a plain TCP client fails the handshake;
+	// what matters is that the listener accepted the connection.
+	if _, err := protocol.ReadPacket(conn); err == nil {
+		t.Fatal("expected TLS failure on plain TCP connection")
+	}
 }
