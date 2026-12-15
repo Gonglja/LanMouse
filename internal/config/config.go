@@ -103,6 +103,7 @@ const (
 	KeyCoreMode = "core/coreMode"
 	KeyCoreInterface = "core/interface"
 	KeyCorePort = "core/port"
+	KeyCoreQuic = "core/quic"
 	KeyCoreComputerName = "core/computerName"
 	KeyCoreProcessMode = "core/processMode"
 	KeyCorePreventSleep = "core/preventSleep"
@@ -152,6 +153,7 @@ const (
 func Default(key string) string {
 	switch key {
 	case KeyCorePort: return "24800"
+	case KeyCoreQuic: return "true"
 	case KeyCoreUseHooks: return "true"
 	case KeySecurityTLS, KeySecurityCheckPeers: return "true"
 	case KeySecurityKeySize: return "2048"

@@ -124,3 +124,14 @@ func TestRemoveThenSetNoDuplicateAndArrayValues(t *testing.T) {
 		t.Fatalf("computers = %v", names)
 	}
 }
+
+func TestQUICConfigDefault(t *testing.T) {
+	v := New()
+	if !v.BoolDefaulted(KeyCoreQuic) {
+		t.Fatal("core/quic must default to true")
+	}
+	v.Set(KeyCoreQuic, "false")
+	if v.BoolDefaulted(KeyCoreQuic) {
+		t.Fatal("core/quic=false must disable QUIC")
+	}
+}
