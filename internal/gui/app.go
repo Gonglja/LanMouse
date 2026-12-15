@@ -1039,6 +1039,7 @@ func (a *App) removeComputer(name string) {
 			}
 		}
 		a.monitors.Set(out)
+		a.manager.Values.SaveMonitors(out)
 	}
 	_ = a.manager.Save()
 	a.rebuildComputers()
