@@ -4,7 +4,14 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Context
 import android.graphics.Path
+import android.graphics.PixelFormat
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
@@ -35,6 +42,9 @@ class MouseAccessibilityService : AccessibilityService() {
     private var pendingEnd = false
     private var strokeEndX = 0
     private var strokeEndY = 0
+    private val main = Handler(Looper.getMainLooper())
+    private var clipboardFocusView: View? = null
+    @Volatile private var longPressAt = 0L
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -48,10 +58,75 @@ class MouseAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        clipboardFocusView?.let { v ->
+            runCatching { getSystemService(WindowManager::class.java)?.removeViewImmediate(v) }
+        }
+        clipboardFocusView = null
         if (instance === this) instance = null
         if (::overlay.isInitialized) overlay.hide()
         if (::text.isInitialized) text.clear()
         super.onDestroy()
+    }
+
+    // Android 10+ blocks background clipboard reads for unfocused apps. A
+    // focusable accessibility overlay makes this uid focused for the read only,
+    // without stealing IME interaction, then is removed immediately.
+    fun withClipboardFocus(onFocused: () -> Unit) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { withClipboardFocus(onFocused) }
+            return
+        }
+        if (clipboardFocusView != null) {
+            onFocused()
+            return
+        }
+        val wm = getSystemService(WindowManager::class.java)
+        if (wm == null) {
+            onFocused()
+            return
+        }
+        val v = View(this)
+        val params = WindowManager.LayoutParams(
+            1, 1,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.START }
+        var fired = false
+        lateinit var timeout: Runnable
+        val finish = {
+            if (!fired) {
+                fired = true
+                main.removeCallbacks(timeout)
+                if (clipboardFocusView === v) {
+                    clipboardFocusView = null
+                    runCatching { wm.removeViewImmediate(v) }
+                }
+            }
+        }
+        val read = {
+            if (!fired) {
+                try {
+                    onFocused()
+                } finally {
+                    finish()
+                }
+            }
+        }
+        timeout = Runnable { read() }
+        v.viewTreeObserver.addOnWindowFocusChangeListener { hasFocus ->
+            if (hasFocus) main.post { read() }
+        }
+        clipboardFocusView = v
+        val added = runCatching { wm.addView(v, params) }.isSuccess
+        if (!added) {
+            clipboardFocusView = null
+            onFocused()
+            return
+        }
+        main.postDelayed(timeout, 120)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
@@ -103,9 +178,28 @@ class MouseAccessibilityService : AccessibilityService() {
         if (::text.isInitialized) text.clear()
     }
 
+    fun focusedInputNode(): AccessibilityNodeInfo? {
+        findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.let { return it }
+        windows.forEach { window ->
+            val root = window.root ?: return@forEach
+            if (root.packageName == packageName) return@forEach
+            root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.let { return it }
+        }
+        val root = rootInActiveWindow
+        if (root != null && root.packageName != packageName) return root
+        return null
+    }
+
     fun focusedEditable(): AccessibilityNodeInfo? {
-        val node = findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: rootInActiveWindow
-        return findEditable(node)
+        val direct = focusedInputNode()
+        if (direct != null && direct.isEditable && direct.isEnabled) return direct
+        windows.forEach { window ->
+            val root = window.root ?: return@forEach
+            if (root.packageName == packageName) return@forEach
+            findEditable(root)?.let { return it }
+        }
+        if (direct != null) return findEditable(direct)
+        return null
     }
 
     private fun findEditable(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
@@ -119,6 +213,7 @@ class MouseAccessibilityService : AccessibilityService() {
     }
 
     private fun longPress() {
+        longPressAt = SystemClock.uptimeMillis()
         val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
         val stroke = GestureDescription.StrokeDescription(path, 0, 600)
         dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
@@ -187,6 +282,12 @@ class MouseAccessibilityService : AccessibilityService() {
                 val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
                 val tap = GestureDescription.StrokeDescription(path, 0, 50)
                 dispatchGesture(GestureDescription.Builder().addStroke(tap).build(), null, null)
+                // A tap soon after a right-click long press may be selecting a
+                // text action (e.g. Copy) from the context menu.
+                if (SystemClock.uptimeMillis() - longPressAt in 0..6000) {
+                    longPressAt = 0L
+                    ClipboardBridge.syncFromSystem(150)
+                }
             }
             return
         }

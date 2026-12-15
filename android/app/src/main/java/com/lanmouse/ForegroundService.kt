@@ -21,6 +21,11 @@ class ForegroundService : Service(), StatusListener {
         const val ACTION_STATUS = "com.lanmouse.STATUS"
         private const val CHANNEL_ID = "lanmouse"
         private const val NOTIFICATION_ID = 1
+
+        @Volatile private var lastState = "stopped"
+        @Volatile private var lastDetail = ""
+
+        fun currentStatus(): Pair<String, String> = lastState to lastDetail
     }
 
     private var session: Session? = null
@@ -80,9 +85,13 @@ class ForegroundService : Service(), StatusListener {
         }
         bridge?.shutdown()
         bridge = null
+        lastState = "stopped"
+        lastDetail = ""
     }
 
     override fun onStatus(state: String, detail: String) {
+        lastState = state
+        lastDetail = detail
         updateNotification(state, detail)
         val i = Intent(ACTION_STATUS).setPackage(packageName)
         i.putExtra("state", state)
@@ -110,6 +119,7 @@ class ForegroundService : Service(), StatusListener {
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setContentTitle("Lan Mouse")
             .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
             .setContentIntent(open)
             .addAction(Notification.Action.Builder(null, "断开", stop).build())
             .setOngoing(true)

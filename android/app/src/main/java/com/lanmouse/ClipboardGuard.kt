@@ -9,6 +9,9 @@ class ClipboardGuard(private val windowMillis: Long = 300) {
         lastWriteAt = nowMillis
     }
 
+    fun isRecentWrite(nowMillis: Long): Boolean =
+        lastText != null && nowMillis - lastWriteAt in 0..windowMillis
+
     fun shouldSuppress(text: String, nowMillis: Long): Boolean {
         val t = lastText ?: return false
         val delta = nowMillis - lastWriteAt

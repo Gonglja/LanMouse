@@ -12,9 +12,12 @@ import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
 import android.view.View
+import android.view.WindowInsets
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 
 class MainActivity : Activity() {
@@ -41,9 +44,25 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences("lanmouse", MODE_PRIVATE)
+        val pad = dp(16)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 96, 48, 48)
+            setPadding(pad, pad, pad, pad)
+        }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            addView(root)
+        }
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+            scroll.setOnApplyWindowInsetsListener { v, insets ->
+                val bars = insets.getInsets(
+                    WindowInsets.Type.systemBars() or WindowInsets.Type.ime()
+                )
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                insets
+            }
         }
         hostField = EditText(this).apply {
             hint = "PC IP"
@@ -80,10 +99,13 @@ class MainActivity : Activity() {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             }
         }
-        statusView = TextView(this)
+        statusView = TextView(this).apply {
+            setTextIsSelectable(true)
+            setPadding(0, dp(12), 0, 0)
+        }
         listOf(hostField, portField, nameField, connectButton, resetButton, accessibilityButton, statusView)
             .forEach { root.addView(it) }
-        setContentView(root)
+        setContentView(scroll)
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -142,7 +164,13 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        ClipboardBridge.setAppForeground(true)
         render()
+    }
+
+    override fun onPause() {
+        ClipboardBridge.setAppForeground(false)
+        super.onPause()
     }
 
     override fun onStart() {
@@ -153,7 +181,13 @@ class MainActivity : Activity() {
         } else {
             registerReceiver(receiver, filter)
         }
+        val (currentState, currentDetail) = ForegroundService.currentStatus()
+        state = currentState
+        detail = currentDetail
+        render()
     }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     override fun onStop() {
         super.onStop()

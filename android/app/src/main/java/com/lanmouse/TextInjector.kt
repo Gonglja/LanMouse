@@ -63,12 +63,39 @@ class TextInjector(private val service: MouseAccessibilityService) {
     }
 
     private fun handleCtrl(combo: KeyMap.CtrlCombo) {
-        val node = service.focusedEditable() ?: return
         when (combo) {
-            KeyMap.CtrlCombo.COPY -> node.performAction(AccessibilityNodeInfo.ACTION_COPY)
-            KeyMap.CtrlCombo.PASTE -> node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
-            KeyMap.CtrlCombo.SELECT_ALL -> selectAll(node)
+            KeyMap.CtrlCombo.COPY -> copyFromFocusedNode()
+            KeyMap.CtrlCombo.PASTE -> service.focusedEditable()?.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+            KeyMap.CtrlCombo.SELECT_ALL -> selectAll(service.focusedEditable() ?: return)
         }
+    }
+
+    private fun copyFromFocusedNode() {
+        val editable = service.focusedEditable()
+        val node = editable ?: service.focusedInputNode() ?: return
+        val selected = selectedText(node)
+        val copied = node.performAction(AccessibilityNodeInfo.ACTION_COPY)
+        if (selected != null) {
+            if (!copied) {
+                // Non-editable selections and OEMs that reject ACTION_COPY:
+                // install the selected text directly.
+                ClipboardBridge.setText(selected)
+            }
+            ClipboardBridge.publishLocalText(selected)
+        } else if (copied) {
+            ClipboardBridge.syncFromSystem(80)
+        }
+    }
+
+    private fun selectedText(node: AccessibilityNodeInfo): String? {
+        val existing = node.text?.toString() ?: return null
+        val s = node.textSelectionStart
+        val e = node.textSelectionEnd
+        if (s < 0 || e < 0) return null
+        val from = minOf(s, e).coerceIn(0, existing.length)
+        val to = maxOf(s, e).coerceIn(0, existing.length)
+        if (from == to) return null
+        return existing.substring(from, to)
     }
 
     private fun selectAll(node: AccessibilityNodeInfo) {
