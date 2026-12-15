@@ -117,10 +117,6 @@ func (a *App) setupTray() {
 	menu := mygo.NewMenu([]*mygo.MenuItem{
 		{Label: tr("Show Lan Mouse"), Click: func(*mygo.MenuItem, *mygo.Window) { a.ShowWindow() }},
 		mygo.Separator(),
-		{Label: tr("Start as Server"), Click: func(*mygo.MenuItem, *mygo.Window) { a.startFromUI("server") }},
-		{Label: tr("Start as Client"), Click: func(*mygo.MenuItem, *mygo.Window) { a.startFromUI("client") }},
-		{Label: tr("Stop Core"), Click: func(*mygo.MenuItem, *mygo.Window) { a.stopFromUI() }},
-		mygo.Separator(),
 		{Label: tr("Quit Lan Mouse"), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
 	})
 	tray, err := mygo.NewTray(mygo.TrayOptions{
