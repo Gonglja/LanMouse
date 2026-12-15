@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#0D1512</color>
+    <color name="bg">#0A120F</color>
     <color name="card">#16211D</color>
     <color name="text_primary">#E8F1ED</color>
     <color name="text_secondary">#8EA39B</color>
@@ -23,5 +23,13 @@
     <color name="switch_track_off">#33423C</color>
     <color name="switch_track_on">#6634D399</color>
     <color name="sheet_handle">#338EA39B</color>
-    <color name="status_bar">#0D1512</color>
+    <color name="status_bar">#0A120F</color>
+    <color name="glass_fill_start">#8C16211D</color>
+    <color name="glass_fill_end">#66111B18</color>
+    <color name="glass_stroke">#1FFFFFFF</color>
+    <color name="glass_shadow">#4D000000</color>
+    <color name="glass_highlight">#14FFFFFF</color>
+    <color name="glow_primary">#990E9F6E</color>
+    <color name="glow_secondary">#800B7A55</color>
+    <color name="sheet_scrim">#4D000000</color>
 </resources>
