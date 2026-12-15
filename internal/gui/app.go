@@ -553,9 +553,6 @@ func (a *App) applySettingsFromSignals() error {
 	if err := a.manager.Save(); err != nil {
 		return err
 	}
-	if err := a.syncAutoStart(a.autoStart.Peek()); err != nil {
-		return fmt.Errorf("%s: %w", tr("Could not update launch at login"), err)
-	}
 	a.log.SetLevel(v.GetDefaulted(config.KeyLogLevel))
 	a.log.Info("settings saved", "file", a.manager.SettingsPath())
 	a.wakeUpdateLoop()
@@ -567,6 +564,26 @@ func (a *App) syncAutoStart(enable bool) error {
 		return autostart.Enable()
 	}
 	return autostart.Disable()
+}
+
+// onAutoStartToggled runs only when the user flips the launch-at-login
+// switch. Starting the server/client or saving settings must never touch the
+// system login entry.
+func (a *App) onAutoStartToggled() {
+	enable := a.autoStart.Peek()
+	a.manager.Values.Set(config.KeyCoreAutoStart, boolString(enable))
+	if err := a.manager.Save(); err != nil {
+		a.notice.Set(err.Error())
+		a.log.Error("could not save settings", "error", err)
+		return
+	}
+	if err := a.syncAutoStart(enable); err != nil {
+		msg := fmt.Sprintf("%s: %v", tr("Could not update launch at login"), err)
+		a.notice.Set(msg)
+		a.log.Error("could not update launch at login", "error", err)
+		return
+	}
+	a.log.Info("launch at login updated", "enabled", enable)
 }
 
 func (a *App) syncLocale(tag string) {

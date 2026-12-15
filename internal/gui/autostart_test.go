@@ -44,7 +44,7 @@ func TestRoleSwitchPersistsLastMode(t *testing.T) {
 	}
 }
 
-func TestAutoStartSettingSyncsSystemEntry(t *testing.T) {
+func TestAutoStartToggleSyncsSystemEntry(t *testing.T) {
 	calls := stubAutoStart(t)
 	file := filepath.Join(t.TempDir(), "settings.yaml")
 	a, err := New(file)
@@ -52,7 +52,7 @@ func TestAutoStartSettingSyncsSystemEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.autoStart.Set(true)
-	a.saveSettings()
+	a.onAutoStartToggled()
 	if got := a.manager.Values.Get(config.KeyCoreAutoStart); got != "true" {
 		t.Fatalf("autoStart setting = %q, want true", got)
 	}
@@ -60,7 +60,7 @@ func TestAutoStartSettingSyncsSystemEntry(t *testing.T) {
 		t.Fatalf("autostart calls = %v, want [true]", *calls)
 	}
 	a.autoStart.Set(false)
-	a.saveSettings()
+	a.onAutoStartToggled()
 	if got := a.manager.Values.Get(config.KeyCoreAutoStart); got != "false" {
 		t.Fatalf("autoStart setting = %q, want false", got)
 	}
@@ -73,5 +73,33 @@ func TestAutoStartSettingSyncsSystemEntry(t *testing.T) {
 	}
 	if m.Values.Bool(config.KeyCoreAutoStart, true) {
 		t.Fatal("autoStart should be persisted as false")
+	}
+}
+
+func TestAutoStartUntouchedWhenSavingOrStarting(t *testing.T) {
+	calls := stubAutoStart(t)
+	file := filepath.Join(t.TempDir(), "settings.yaml")
+	a, err := New(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.autoStart.Set(true)
+	a.saveSettings()
+	if len(*calls) != 0 {
+		t.Fatalf("saveSettings touched autostart: %v", *calls)
+	}
+	// startFromUI and generateIdentity both call applySettingsFromSignals.
+	if err := a.applySettingsFromSignals(); err != nil {
+		t.Fatal(err)
+	}
+	if len(*calls) != 0 {
+		t.Fatalf("starting service touched autostart: %v", *calls)
+	}
+	// Restarting the GUI must not touch the system entry either.
+	if _, err := New(file); err != nil {
+		t.Fatal(err)
+	}
+	if len(*calls) != 0 {
+		t.Fatalf("loading settings touched autostart: %v", *calls)
 	}
 }

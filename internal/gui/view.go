@@ -251,6 +251,10 @@ func card(title string, body func()) {
 }
 
 func (a *App) toggleRow(label, desc string, sig *ui.Signal[bool]) {
+	a.toggleRowChange(label, desc, sig, nil)
+}
+
+func (a *App) toggleRowChange(label, desc string, sig *ui.Signal[bool], onChange func()) {
 	ui.Row().Style(s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(12), s.Align(s.Center))).Children(func() {
 		ui.Column().Style(s.Of(s.Gap(2), s.Grow(1))).Children(func() {
 			ui.Text(label)
@@ -258,7 +262,10 @@ func (a *App) toggleRow(label, desc string, sig *ui.Signal[bool]) {
 				ui.Text(desc).Style(mutedStyle)
 			}
 		})
-		ui.Switch(sig, "").Label(label)
+		sw := ui.Switch(sig, "").Label(label)
+		if onChange != nil {
+			sw.OnChange(onChange)
+		}
 	})
 }
 
@@ -430,7 +437,7 @@ func (a *App) settingsView() {
 		})
 	})
 	card(tr("Startup"), func() {
-		a.toggleRow(tr("Launch at login"), tr("Start Lan Mouse automatically when you sign in, using the last role."), a.autoStart)
+		a.toggleRowChange(tr("Launch at login"), tr("Start Lan Mouse automatically when you sign in, using the last role."), a.autoStart, a.onAutoStartToggled)
 	})
 	if a.isServer() {
 		card(tr("Server & network"), func() {
