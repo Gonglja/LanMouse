@@ -369,7 +369,7 @@ func (a *App) monitorCanvas() {
 		Style(
 			s.Width(s.Fill),
 			s.Height(float32(layoutCanvasHz)),
-			s.Radius(12),
+			s.Radius(8),
 			s.Background(s.Palette.Background),
 			s.BorderWidth(1),
 			s.BorderColor(s.Palette.Border),
@@ -409,7 +409,7 @@ func (a *App) monitorCanvas() {
 				Style(
 					s.Position(s.Absolute),
 					s.Left(left), s.Top(top), s.Width(w), s.Height(h),
-					s.Padding(6), s.Gap(1), s.Radius(12),
+					s.Padding(6), s.Gap(1), s.Radius(8),
 					s.Background(s.Palette.Surface),
 					s.BorderWidth(1),
 					s.BorderColor(s.Palette.Border),
@@ -447,7 +447,7 @@ func (a *App) unplacedComputers() {
 			unplaced = append(unplaced, name)
 		}
 	}
-	ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Padding(12), s.Radius(12), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border))).Children(func() {
+	ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Padding(12), s.Radius(8), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border))).Children(func() {
 		ui.Row().Style(s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8))).Children(func() {
 			ui.Text(tr("Unplaced computers")).Style(sectionStyle)
 			ui.Text(tr("Drag a card onto the canvas above, or click Place.")).Style(smallStyle)
@@ -460,7 +460,7 @@ func (a *App) unplacedComputers() {
 			for _, name := range unplaced {
 				name := name
 				ui.Row().
-					Style(s.Of(s.Padding(6, 10), s.Radius(12), s.Align(s.Center), s.Gap(6), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Cursor(s.CursorGrab))).
+					Style(s.Of(s.Padding(6, 10), s.Radius(8), s.Align(s.Center), s.Gap(6), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Cursor(s.CursorGrab))).
 					Drag(name).
 					Children(func() {
 						ui.Text(name).Style(s.FontWeight(s.Bold))

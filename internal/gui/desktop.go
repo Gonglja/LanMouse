@@ -93,7 +93,7 @@ func (a *App) ShowWindow() {
 		MinWidth:        600,
 		MinHeight:       390,
 		StateKey:        "lan-mouse-main",
-		BackgroundColor: "light-dark(#f3f5f4, #0d1512)",
+		BackgroundColor: "light-dark(#f5f5f7, #1c1c1e)",
 		Content:         ui.View(a.view),
 	})
 	a.mu.Lock()
@@ -144,7 +144,7 @@ func (a *App) registerShortcuts() {
 func trayIconPNG() []byte {
 	const size = 32
 	img := image.NewRGBA(image.Rect(0, 0, size, size))
-	accent := color.RGBA{R: 0x0e, G: 0x9f, B: 0x6e, A: 0xff}
+	accent := color.RGBA{R: 0x2f, G: 0x7d, B: 0xf6, A: 0xff}
 	white := color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
 	for y := 0; y < size; y++ {
 		for x := 0; x < size; x++ {
