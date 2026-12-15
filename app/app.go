@@ -44,6 +44,10 @@ type Options struct {
 	Input         input.Backend
 	// TrustPrompt optionally asks the desktop user to confirm a new peer fingerprint.
 	TrustPrompt func(fingerprint string) bool
+	// OnNotify shows a desktop notification from a hotkey action.
+	OnNotify func(title, body string)
+	// OnRestart restarts the core when the restartServer hotkey fires.
+	OnRestart func()
 }
 
 // Core is a running server or client process.
@@ -159,6 +163,10 @@ func Start(opts Options) (*Core, error) {
 				log.Warn("auto-add client failed", "name", name, "error", err)
 			}
 		}
+		hotkeyRules, hotkeyErrs := hotkey.ParseRules(cfg.Hotkeys)
+		for _, err := range hotkeyErrs {
+			log.Warn("invalid hotkey rule skipped", "error", err)
+		}
 		srv = server.New(server.Options{
 			Config: cfg, Settings: m.Values, Input: backend, Log: log,
 			ProtocolName: protocolDisplayName(m), Port: m.Values.IntDefaulted(config.KeyCorePort),
@@ -169,11 +177,13 @@ func Start(opts Options) (*Core, error) {
 			MaxClipboardFileKB: m.Values.IntDefaulted(config.KeyServerClipboardFileLimit) * 1024,
 			ClipboardFilesDir:  filepath.Join(m.SettingsPath(), "clipboard-files"),
 			RelativeMoves:      m.Values.BoolDefaulted(config.KeyServerRelativeMouse),
-			Hotkeys:            hotkey.ParseRules(cfg.Hotkeys),
+			Hotkeys:            hotkeyRules,
 			EnableEnterCommand: m.Values.BoolDefaulted(config.KeyCoreEnableEnterCommand), EnterCommand: m.Values.GetDefaulted(config.KeyCoreEnterCommand),
 			EnableExitCommand: m.Values.BoolDefaulted(config.KeyCoreEnableExitCommand), ExitCommand: m.Values.GetDefaulted(config.KeyCoreExitCommand),
 			OnClientConnected: autoRegister,
 			OnClientGeometry:  autoRegister,
+			OnNotify:          opts.OnNotify,
+			OnRestart:         opts.OnRestart,
 		})
 		if err := srv.Start(); err != nil {
 			return nil, err
@@ -272,6 +282,19 @@ func quicEnabled(m *config.Manager, log *logging.Logger) bool {
 		return false
 	}
 	return true
+}
+
+// ReloadServerConfig re-reads server.yaml and hot-applies it to the server.
+func (c *Core) ReloadServerConfig() error {
+	if c == nil || c.Server == nil || c.Manager == nil {
+		return nil
+	}
+	cfg, err := serverconfig.Load(c.Manager.EffectiveServerConfigPath())
+	if err != nil {
+		return err
+	}
+	c.Server.UpdateConfig(cfg)
+	return nil
 }
 
 // Stop cleanly shuts down the core.

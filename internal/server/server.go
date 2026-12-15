@@ -55,6 +55,10 @@ type Options struct {
 	// registered. OnClientGeometry runs when a client reports a new DINF size.
 	OnClientConnected func(name string, shape image.Rectangle)
 	OnClientGeometry  func(name string, shape image.Rectangle)
+	// OnNotify shows a desktop notification (or logs when nil).
+	OnNotify func(title, body string)
+	// OnRestart restarts the server/core when a restartServer hotkey fires.
+	OnRestart func()
 }
 
 // Client represents one connected secondary computer.
@@ -157,8 +161,11 @@ type Server struct {
 	lastSwitch  time.Time
 	// posMu guards position, remotePos, lastPrimary and seq.
 	posMu sync.Mutex
-	// releaseRule is the rule whose release actions are pending.
-	releaseRule *hotkey.Rule
+	// hotkeyMu guards hotkeysEnabled, pressedRules and prevComputer.
+	hotkeyMu       sync.Mutex
+	hotkeysEnabled bool
+	pressedRules   map[hotkeyTrigger][]hotkey.Rule
+	prevComputer   string
 	// clipboardMu guards lastClipboard, the local clipboard contents last
 	// applied or broadcast, so self-triggered change events are ignored.
 	clipboardMu   sync.Mutex
@@ -201,7 +208,7 @@ func New(opts Options) *Server {
 	if opts.ClipboardFilesDir == "" {
 		opts.ClipboardFilesDir = filepath.Join(os.TempDir(), "lan-mouse-clipboard-files")
 	}
-	return &Server{opts: opts, log: opts.Log, clients: map[string]*Client{}, stop: make(chan struct{}), rules: opts.Hotkeys}
+	return &Server{opts: opts, log: opts.Log, clients: map[string]*Client{}, stop: make(chan struct{}), rules: opts.Hotkeys, hotkeysEnabled: true, pressedRules: map[hotkeyTrigger][]hotkey.Rule{}}
 }
 
 func (s *Server) clipboardLimitBytes() uint64 { return uint64(s.opts.MaxClipboardKB) * 1024 }
@@ -292,9 +299,23 @@ func (s *Server) UpdateConfig(cfg *serverconfig.Config) {
 	if cfg == nil {
 		return
 	}
+	rules, errs := hotkey.ParseRules(cfg.Hotkeys)
+	for _, err := range errs {
+		s.log.Warn("invalid hotkey rule", "error", err)
+	}
 	s.configMu.Lock()
 	s.opts.Config = cfg
+	s.rules = rules
 	s.configMu.Unlock()
+}
+
+// currentRules returns a snapshot of the active hotkey rules.
+func (s *Server) currentRules() []hotkey.Rule {
+	s.configMu.RLock()
+	defer s.configMu.RUnlock()
+	out := make([]hotkey.Rule, len(s.rules))
+	copy(out, s.rules)
+	return out
 }
 
 func (s *Server) computerName() string {
@@ -460,6 +481,7 @@ func (s *Server) handleConnection(conn net.Conn) {
 	if s.opts.OnClientConnected != nil {
 		s.opts.OnClientConnected(cn, shape)
 	}
+	go s.fireConnectHotkeys(cn)
 	_ = conn.SetReadDeadline(time.Time{})
 	done := make(chan struct{})
 	if minor >= 3 {
@@ -954,6 +976,9 @@ func (s *Server) inputLoop(ch <-chan input.Event) {
 }
 
 func (s *Server) handleEvent(ev input.Event) {
+	if s.matchHotkey(ev) {
+		return
+	}
 	s.clientsMu.Lock()
 	active := s.active
 	s.clientsMu.Unlock()
@@ -961,9 +986,6 @@ func (s *Server) handleEvent(ev input.Event) {
 		return
 	}
 	if active.primary {
-		if s.matchHotkey(ev) {
-			return
-		}
 		switch ev.Kind {
 		case input.EventMouseMove:
 			s.onPrimaryMove(ev.X, ev.Y)
@@ -1337,16 +1359,32 @@ func (s *Server) onPrimaryMove(x, y int) {
 // Locked reports whether the cursor is locked to the active computer.
 func (s *Server) Locked() bool { s.clientsMu.Lock(); defer s.clientsMu.Unlock(); return s.locked }
 
-// JumpTo switches to a named computer if it is connected.
+// JumpTo switches to a named computer if it is connected (or is this host).
 func (s *Server) JumpTo(name string) bool {
+	if r := s.currentConfig().Resolve(name); r != "" {
+		name = r
+	}
 	s.clientsMu.Lock()
 	dest := s.clients[name]
+	if dest == nil && s.primary != nil && strings.EqualFold(name, s.primary.Name) {
+		dest = s.primary
+	}
 	active := s.active
 	s.clientsMu.Unlock()
 	if dest == nil || dest == active {
 		return false
 	}
 	return s.switchTo(dest)
+}
+
+func (s *Server) previousComputer() bool {
+	s.hotkeyMu.Lock()
+	prev := s.prevComputer
+	s.hotkeyMu.Unlock()
+	if prev == "" {
+		return false
+	}
+	return s.JumpTo(prev)
 }
 
 // SwitchDirection moves to the linked neighbor in a direction.
@@ -1378,6 +1416,11 @@ func (s *Server) switchTo(dest *Client) bool { c := dest.cursor(); return s.swit
 func (s *Server) switchToAt(dest *Client, x, y int) bool {
 	s.clientsMu.Lock()
 	old := s.active
+	if old != nil && old != dest && old.Name != "" {
+		s.hotkeyMu.Lock()
+		s.prevComputer = old.Name
+		s.hotkeyMu.Unlock()
+	}
 	s.active = dest
 	s.clientsMu.Unlock()
 	if old != nil && !old.primary {
@@ -1397,7 +1440,9 @@ func (s *Server) switchToAt(dest *Client, x, y int) bool {
 	s.posMu.Unlock()
 	s.setLocalSuppressed(!dest.primary)
 	s.log.Info("switch computer", "to", dest.Name, "primary", dest.primary, "x", x, "y", y)
-	dest.send(protocol.Enter(int32(x), int32(y), seq, s.opts.Input.ActiveModifiers()))
+	if !dest.primary {
+		dest.send(protocol.Enter(int32(x), int32(y), seq, s.opts.Input.ActiveModifiers()))
+	}
 	if s.opts.EnableEnterCommand {
 		go runConfigured(s.opts.EnterCommand)
 	}
@@ -1420,34 +1465,130 @@ func runConfigured(cmd string) {
 	_ = c.Run()
 }
 
-func (s *Server) matchHotkey(ev input.Event) bool {
-	// Release actions fire on the matching key/button release.
-	if ev.Kind == input.EventKeyUp || ev.Kind == input.EventMouseUp {
-		if r := s.releaseRule; r != nil {
-			s.releaseRule = nil
-			s.runHotkeyActions(r.Release)
+// hotkeyTrigger identifies the physical key or mouse button that started a
+// rule, so release actions only fire for the matching release.
+type hotkeyTrigger struct {
+	mouse bool
+	code  uint32
+}
+
+func hotkeyEvent(ev input.Event) (hotkey.Event, bool) {
+	switch ev.Kind {
+	case input.EventKeyDown:
+		return hotkey.Event{Kind: hotkey.EventKeyDown, Key: ev.Key.KeyID, Mask: ev.Key.Mask}, true
+	case input.EventKeyUp:
+		return hotkey.Event{Kind: hotkey.EventKeyUp, Key: ev.Key.KeyID, Mask: ev.Key.Mask}, true
+	case input.EventMouseDown:
+		return hotkey.Event{Kind: hotkey.EventMouseDown, Button: uint8(ev.Button)}, true
+	case input.EventMouseUp:
+		return hotkey.Event{Kind: hotkey.EventMouseUp, Button: uint8(ev.Button)}, true
+	}
+	return hotkey.Event{}, false
+}
+
+func hotkeyTriggerOf(ev hotkey.Event) hotkeyTrigger {
+	if ev.Kind == hotkey.EventMouseDown || ev.Kind == hotkey.EventMouseUp {
+		return hotkeyTrigger{mouse: true, code: uint32(ev.Button)}
+	}
+	return hotkeyTrigger{mouse: false, code: ev.Key}
+}
+
+func hasToggleEnabled(actions []hotkey.Action) bool {
+	for _, a := range actions {
+		if a.Kind == hotkey.ActionToggleEnabled {
+			return true
 		}
+	}
+	return false
+}
+
+func (s *Server) hotkeyEnv() hotkey.Env {
+	s.clientsMu.Lock()
+	active := s.active
+	s.clientsMu.Unlock()
+	env := hotkey.Env{Modifiers: s.opts.Input.ActiveModifiers()}
+	if active != nil {
+		env.Active = active.primary
+		env.ActiveComputer = active.Name
+	}
+	cfg := s.currentConfig()
+	own := s.computerName()
+	env.Connected = func(name string) bool {
+		resolved := name
+		if r := cfg.Resolve(name); r != "" {
+			resolved = r
+		}
+		if strings.EqualFold(resolved, own) {
+			return true
+		}
+		s.clientsMu.Lock()
+		defer s.clientsMu.Unlock()
+		_, ok := s.clients[resolved]
+		return ok
+	}
+	return env
+}
+
+func (s *Server) matchHotkey(ev input.Event) bool {
+	hev, ok := hotkeyEvent(ev)
+	if !ok {
 		return false
 	}
-	for i := range s.rules {
-		r := &s.rules[i]
-		match := false
-		switch ev.Kind {
-		case input.EventKeyDown:
-			match = r.MatchKey(ev.Key.KeyID, ev.Key.Mask)
-		case input.EventMouseDown:
-			match = r.MatchMouse(uint8(ev.Button))
+	rules := s.currentRules()
+	if hev.Kind == hotkey.EventKeyUp || hev.Kind == hotkey.EventMouseUp {
+		ref := hotkeyTriggerOf(hev)
+		s.hotkeyMu.Lock()
+		pending := s.pressedRules[ref]
+		delete(s.pressedRules, ref)
+		s.hotkeyMu.Unlock()
+		if len(pending) == 0 {
+			return false
 		}
-		if !match {
+		for _, r := range pending {
+			s.runHotkeyActions(r.Release)
+		}
+		return true
+	}
+	s.hotkeyMu.Lock()
+	enabled := s.hotkeysEnabled
+	s.hotkeyMu.Unlock()
+	env := s.hotkeyEnv()
+	for i := range rules {
+		r := rules[i]
+		if !r.Enabled || !r.MatchEvent(hev, env) {
+			continue
+		}
+		if !enabled && !hasToggleEnabled(r.Press) {
 			continue
 		}
 		if len(r.Release) > 0 {
-			s.releaseRule = r
+			ref := hotkeyTriggerOf(hev)
+			s.hotkeyMu.Lock()
+			s.pressedRules[ref] = append(s.pressedRules[ref], r)
+			s.hotkeyMu.Unlock()
 		}
 		s.runHotkeyActions(r.Press)
 		return true
 	}
 	return false
+}
+
+func (s *Server) fireConnectHotkeys(name string) {
+	rules := s.currentRules()
+	env := s.hotkeyEnv()
+	s.hotkeyMu.Lock()
+	enabled := s.hotkeysEnabled
+	s.hotkeyMu.Unlock()
+	ev := hotkey.Event{Kind: hotkey.EventConnect, Computer: name}
+	for _, r := range rules {
+		if !r.Enabled || !r.MatchEvent(ev, env) {
+			continue
+		}
+		if !enabled && !hasToggleEnabled(r.Press) {
+			continue
+		}
+		s.runHotkeyActions(r.Press)
+	}
 }
 
 func (s *Server) runHotkeyActions(actions []hotkey.Action) {
@@ -1459,34 +1600,118 @@ func (s *Server) runHotkeyActions(actions []hotkey.Action) {
 			s.SwitchDirection(a.Direction)
 		case hotkey.ActionSwitchToNext:
 			s.nextComputer()
+		case hotkey.ActionSwitchToPrevious:
+			s.previousComputer()
 		case hotkey.ActionLockCursor:
+			s.clientsMu.Lock()
 			switch a.LockMode {
 			case "on":
-				s.clientsMu.Lock()
 				s.locked = true
-				s.clientsMu.Unlock()
 			case "off":
-				s.clientsMu.Lock()
 				s.locked = false
-				s.clientsMu.Unlock()
 			default:
-				s.ToggleLock()
+				s.locked = !s.locked
 			}
+			s.clientsMu.Unlock()
+		case hotkey.ActionToggleCursor:
+			s.ToggleLock()
+		case hotkey.ActionToggleEnabled:
+			s.hotkeyMu.Lock()
+			s.hotkeysEnabled = !s.hotkeysEnabled
+			enabled := s.hotkeysEnabled
+			s.hotkeyMu.Unlock()
+			msg := "hotkeys disabled"
+			if enabled {
+				msg = "hotkeys enabled"
+			}
+			s.log.Info(msg)
+			s.notifyUser("Lan Mouse", msg)
 		case hotkey.ActionKeyDown:
-			s.sendToActive(protocol.KeyDown(activeVersion(s), a.Key, a.Mask, 0, ""))
+			s.sendKeyAction(a, true)
 		case hotkey.ActionKeyUp:
-			s.sendToActive(protocol.KeyUp(activeVersion(s), a.Key, a.Mask, 0))
-		case hotkey.ActionKeystroke, hotkey.ActionMouseButton:
-			s.sendToActive(protocol.KeyDown(activeVersion(s), a.Key, a.Mask, 0, ""))
-			s.sendToActive(protocol.KeyUp(activeVersion(s), a.Key, a.Mask, 0))
+			s.sendKeyAction(a, false)
+		case hotkey.ActionKeystroke:
+			s.sendKeyAction(a, true)
+			s.sendKeyAction(a, false)
+		case hotkey.ActionMouseButton:
+			s.sendMouseAction(a.Button, true)
+			s.sendMouseAction(a.Button, false)
 		case hotkey.ActionMouseDown:
-			s.sendToActive(protocol.MouseDown(a.Button))
+			s.sendMouseAction(a.Button, true)
 		case hotkey.ActionMouseUp:
-			s.sendToActive(protocol.MouseUp(a.Button))
+			s.sendMouseAction(a.Button, false)
+		case hotkey.ActionLaunch:
+			go runConfigured(a.Text)
+		case hotkey.ActionNotify:
+			s.notifyUser("Lan Mouse", a.Text)
+		case hotkey.ActionClipboardClear:
+			s.clearLocalClipboard()
 		case hotkey.ActionRestartServer:
-			s.log.Info("hotkey requested server restart (no-op in-process)")
+			if s.opts.OnRestart != nil {
+				go s.opts.OnRestart()
+			} else {
+				s.log.Info("hotkey requested server restart (no restart callback)")
+			}
 		}
 	}
+}
+
+func (s *Server) notifyUser(title, body string) {
+	if s.opts.OnNotify != nil {
+		go s.opts.OnNotify(title, body)
+		return
+	}
+	s.log.Info("hotkey notify", "text", body)
+}
+
+func (s *Server) sendKeyAction(a hotkey.Action, down bool) {
+	s.clientsMu.Lock()
+	active := s.active
+	s.clientsMu.Unlock()
+	if active == nil {
+		return
+	}
+	if active.primary {
+		_ = s.opts.Input.SynthesizeKey(input.KeyEvent{KeyID: a.Key, Mask: a.Mask, KeyUp: !down})
+		return
+	}
+	if down {
+		active.send(protocol.KeyDown(active.Version, a.Key, a.Mask, 0, ""))
+	} else {
+		active.send(protocol.KeyUp(active.Version, a.Key, a.Mask, 0))
+	}
+}
+
+func (s *Server) sendMouseAction(button uint8, down bool) {
+	s.clientsMu.Lock()
+	active := s.active
+	s.clientsMu.Unlock()
+	if active == nil {
+		return
+	}
+	if active.primary {
+		if down {
+			_ = s.opts.Input.MouseDown(input.MouseButton(button))
+		} else {
+			_ = s.opts.Input.MouseUp(input.MouseButton(button))
+		}
+		return
+	}
+	if down {
+		active.send(protocol.MouseDown(button))
+	} else {
+		active.send(protocol.MouseUp(button))
+	}
+}
+
+func (s *Server) clearLocalClipboard() {
+	if err := s.opts.Input.SetClipboard(input.FormatText, []byte{}); err != nil {
+		s.log.Warn("clipboard clear failed", "error", err)
+	}
+	s.clipboardMu.Lock()
+	s.lastClipboard[input.FormatText] = []byte{}
+	s.lastFileSig = ""
+	s.clipboardMu.Unlock()
 }
 
 func activeVersion(s *Server) uint16 {
