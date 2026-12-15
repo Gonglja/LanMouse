@@ -1,7 +1,11 @@
 # Lan Mouse
 
-一个独立的 Go 实现，实现了鼠标/键盘共享通信协议，并提供基于
+一个独立的 Go 实现，实现了鼠标/键盘共享通信协议（v1.0–1.8），并提供基于
 [MyGO](https://github.com/egoist/mygo)（`github.com/egoist/mygo`）的原生桌面管理界面。
+
+Lan Mouse 依据公开的协议报文格式和互操作测试实现该协议，因此可以与其他
+使用相同协议的对端互通。本项目是独立项目，与任何其他项目均无关联，也未获得
+任何其他项目的认可或背书。
 
 ## 已实现功能
 
@@ -97,6 +101,15 @@ Windows PowerShell 也可用 `build.ps1`（支持 `-GOOS` / `-GOARCH`）：
 
 所有后端都实现 `internal/input.Backend`，因此可以在不改动协议层的前提下
 添加额外的 portal 或原生 API。
+
+## 致谢 / Acknowledgements
+
+- **Deskflow** — 最初的鼠标/键盘共享项目，地址
+  <https://github.com/deskflow/deskflow>；Lan Mouse 为了实现互操作而实现了
+  其通信协议（v1.0–1.8）。感谢所有的 Deskflow 与 Synergy 贡献者对协议的
+  记录与维护。
+- **[MyGO](https://github.com/egoist/mygo)** — 桌面管理界面所使用的原生 Go
+  UI 工具包。
 
 ## 说明
 

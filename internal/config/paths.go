@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// Paths contains the platform-specific configuration locations.
+// Paths contains Lan Mouse's platform-specific configuration locations.
 type Paths struct {
 	UserDir      string
 	SystemDir    string

@@ -51,7 +51,7 @@ func LoadOrCreate(certPath string, keySize int) (*Identity, error) {
 	if err != nil { return nil, err }
 	tmpl := &x509.Certificate{
 		SerialNumber: serial,
-		Subject: pkix.Name{CommonName: "LanMouse"},
+		Subject: pkix.Name{CommonName: "Lan Mouse"},
 		NotBefore: time.Now().Add(-time.Hour),
 		NotAfter: time.Now().Add(365 * 24 * time.Hour),
 		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,

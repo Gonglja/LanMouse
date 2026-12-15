@@ -1,10 +1,10 @@
 # Architecture
 
 ```
-cmd/lan-mouse-core   CLI server/client process
-cmd/lan-mouse-daemon supervisor + daemon IPC
-cmd/lan-mouse-gui    native MyGO desktop management UI
-cmd/lan-mouse        status / companion CLI
+cmd/lan-mouse-core     CLI server/client process
+cmd/lan-mouse-daemon   supervisor + daemon IPC
+cmd/lan-mouse-gui      native MyGO desktop management UI
+cmd/lan-mouse          status / companion CLI
         |
         v
 app/                role startup, TLS identity, IPC wiring

@@ -46,7 +46,7 @@ type snapshot struct {
 	logs    string
 }
 
-// App is the MyGo application state and the in-process core controller.
+// App is the MyGo application state and the in-process Lan Mouse core controller.
 type App struct {
 	settingsFile string
 	manager      *config.Manager

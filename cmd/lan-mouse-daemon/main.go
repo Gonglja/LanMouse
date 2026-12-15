@@ -1,4 +1,4 @@
-// Command lan-mouse-daemon supervises the core process using Lan Mouse IPC.
+// Command lan-mouse-daemon supervises the core process using the local IPC protocol.
 package main
 
 import (
