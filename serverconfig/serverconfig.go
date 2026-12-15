@@ -57,7 +57,12 @@ type Hotkey struct {
 	Condition string
 	Actions   []string
 	Release   []string
+	// Enabled is optional; nil means enabled.
+	Enabled *bool
 }
+
+// IsEnabled reports whether the rule participates in matching.
+func (h Hotkey) IsEnabled() bool { return h.Enabled == nil || *h.Enabled }
 
 // Config is a complete server configuration.
 type Config struct {
@@ -212,6 +217,7 @@ type yamlHotkey struct {
 	Condition string   `yaml:"condition"`
 	Actions   []string `yaml:"actions"`
 	Release   []string `yaml:"release,omitempty"`
+	Enabled   *bool    `yaml:"enabled,omitempty"`
 }
 
 // Parse reads a YAML server configuration.
@@ -281,7 +287,7 @@ func Parse(r io.Reader) (*Config, error) {
 		if strings.TrimSpace(wh.Condition) == "" {
 			return nil, fmt.Errorf("hotkey with empty condition")
 		}
-		c.Hotkeys = append(c.Hotkeys, Hotkey{Condition: strings.TrimSpace(wh.Condition), Actions: wh.Actions, Release: wh.Release})
+		c.Hotkeys = append(c.Hotkeys, Hotkey{Condition: strings.TrimSpace(wh.Condition), Actions: wh.Actions, Release: wh.Release, Enabled: wh.Enabled})
 	}
 	return c, nil
 }
@@ -314,7 +320,11 @@ func (c *Config) Format() string {
 		return w.Links[i].Side < w.Links[j].Side
 	})
 	for _, h := range c.Hotkeys {
-		w.Hotkeys = append(w.Hotkeys, yamlHotkey{Condition: h.Condition, Actions: h.Actions, Release: h.Release})
+		enabled := h.Enabled
+		if enabled != nil && *enabled {
+			enabled = nil
+		}
+		w.Hotkeys = append(w.Hotkeys, yamlHotkey{Condition: h.Condition, Actions: h.Actions, Release: h.Release, Enabled: enabled})
 	}
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)

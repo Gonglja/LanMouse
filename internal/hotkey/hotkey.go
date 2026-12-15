@@ -2,16 +2,33 @@
 package hotkey
 
 import (
-	"strconv"
+	"fmt"
 	"strings"
 
-	"github.com/lan-mouse/lan-mouse/internal/input"
 	"github.com/lan-mouse/lan-mouse/serverconfig"
+)
+
+// CondKind identifies a condition node in the boolean condition AST.
+type CondKind int
+
+// Condition kinds.
+const (
+	CondKeystroke CondKind = iota
+	CondMouseButton
+	CondActive
+	CondScreen
+	CondConnected
+	CondModifiers
+	CondConnect
+	CondAnd
+	CondOr
+	CondNot
 )
 
 // ActionKind identifies a supported hotkey action.
 type ActionKind int
 
+// Action kinds.
 const (
 	ActionKeystroke ActionKind = iota
 	ActionKeyDown
@@ -22,118 +39,366 @@ const (
 	ActionSwitchToComputer
 	ActionSwitchInDirection
 	ActionSwitchToNext
+	ActionSwitchToPrevious
 	ActionLockCursor
+	ActionToggleCursor
+	ActionToggleEnabled
+	ActionLaunch
+	ActionNotify
+	ActionClipboardClear
 	ActionRestartServer
 )
 
 // Action is one parsed action.
 type Action struct {
-	Kind ActionKind
-	Key uint32
-	Mask uint16
-	Button uint8
-	Computer string
+	Kind      ActionKind
+	Key       uint32
+	Mask      uint16
+	Button    uint8
+	Computer  string
 	Direction serverconfig.Direction
-	LockMode string
+	LockMode  string
+	// Text holds the command for launch or the message for notify.
+	Text string
 }
 
 // Condition is one parsed trigger condition.
 type Condition struct {
-	Kind int
-	Key uint32
-	Mask uint16
-	Button uint8
+	Kind     CondKind
+	Key      uint32
+	Mask     uint16
+	Button   uint8
 	Computer string
+	Args     []Condition
 }
 
 // Rule maps a condition to press and release actions.
 type Rule struct {
 	Condition Condition
-	Press []Action
-	Release []Action
+	Press     []Action
+	Release   []Action
+	Enabled   bool
 }
 
-// ParseRules converts server-config hotkeys into executable rules.
-func ParseRules(hotkeys []serverconfig.Hotkey) []Rule {
+// EventKind identifies an input or connection event tested against rules.
+type EventKind int
+
+// Event kinds.
+const (
+	EventKeyDown EventKind = iota
+	EventKeyUp
+	EventMouseDown
+	EventMouseUp
+	EventConnect
+)
+
+// Event is one candidate trigger event.
+type Event struct {
+	Kind     EventKind
+	Key      uint32
+	Mask     uint16
+	Button   uint8
+	Computer string
+}
+
+// Env supplies state used to evaluate state conditions.
+type Env struct {
+	Active         bool
+	ActiveComputer string
+	Modifiers      uint16
+	Connected      func(name string) bool
+}
+
+// Compile validates and converts a server-config hotkey into an executable rule.
+func Compile(h serverconfig.Hotkey) (Rule, error) {
+	cond, err := parseCondition(h.Condition)
+	if err != nil {
+		return Rule{}, err
+	}
+	hasRelease := len(h.Release) > 0
+	r := Rule{Condition: cond, Enabled: h.IsEnabled()}
+	for _, raw := range h.Actions {
+		a, err := parseAction(raw, true, hasRelease)
+		if err != nil {
+			return Rule{}, err
+		}
+		r.Press = append(r.Press, a)
+	}
+	for _, raw := range h.Release {
+		a, err := parseAction(raw, false, hasRelease)
+		if err != nil {
+			return Rule{}, err
+		}
+		r.Release = append(r.Release, a)
+	}
+	if len(r.Press) == 0 {
+		return Rule{}, fmt.Errorf("hotkey needs at least one action")
+	}
+	return r, nil
+}
+
+// ParseRules compiles all enabled rules. Invalid rules are skipped and their
+// errors returned with a 1-based rule number; disabled rules are validated but
+// not included in the result.
+func ParseRules(hotkeys []serverconfig.Hotkey) ([]Rule, []error) {
 	out := make([]Rule, 0, len(hotkeys))
-	for _, h := range hotkeys {
-		r := Rule{Condition: parseCondition(h.Condition)}
-		for _, a := range h.Actions { if action, ok := parseAction(a, true); ok { r.Press = append(r.Press, action) } }
-		for _, a := range h.Release { if action, ok := parseAction(a, false); ok { r.Release = append(r.Release, action) } }
+	var errs []error
+	for i, h := range hotkeys {
+		r, err := Compile(h)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("hotkey %d: %w", i+1, err))
+			continue
+		}
+		if !r.Enabled {
+			continue
+		}
 		out = append(out, r)
+	}
+	return out, errs
+}
+
+// CompileLine parses one "condition=actions;release" line and compiles it.
+func CompileLine(line string) (serverconfig.Hotkey, Rule, error) {
+	h, err := serverconfig.ParseHotkeyRule(line)
+	if err != nil {
+		return serverconfig.Hotkey{}, Rule{}, err
+	}
+	r, err := Compile(h)
+	if err != nil {
+		return serverconfig.Hotkey{}, Rule{}, err
+	}
+	return h, r, nil
+}
+
+// MatchEvent reports whether the rule condition matches the event in env.
+func (r Rule) MatchEvent(ev Event, env Env) bool {
+	return matchCondition(r.Condition, ev, env)
+}
+
+func matchCondition(c Condition, ev Event, env Env) bool {
+	switch c.Kind {
+	case CondKeystroke:
+		return ev.Kind == EventKeyDown && ev.Key == c.Key && (ev.Mask&c.Mask) == c.Mask
+	case CondMouseButton:
+		return ev.Kind == EventMouseDown && ev.Button == c.Button
+	case CondActive:
+		return env.Active
+	case CondScreen:
+		return env.ActiveComputer != "" && strings.EqualFold(env.ActiveComputer, c.Computer)
+	case CondConnected:
+		if env.Connected == nil {
+			return false
+		}
+		return env.Connected(c.Computer)
+	case CondModifiers:
+		return env.Modifiers == c.Mask
+	case CondConnect:
+		return ev.Kind == EventConnect && (c.Computer == "" || strings.EqualFold(ev.Computer, c.Computer))
+	case CondAnd:
+		for _, a := range c.Args {
+			if !matchCondition(a, ev, env) {
+				return false
+			}
+		}
+		return true
+	case CondOr:
+		for _, a := range c.Args {
+			if matchCondition(a, ev, env) {
+				return true
+			}
+		}
+		return false
+	case CondNot:
+		return len(c.Args) == 1 && !matchCondition(c.Args[0], ev, env)
+	}
+	return false
+}
+
+// FormatCondition renders a condition in canonical rule syntax.
+func FormatCondition(c Condition) string {
+	switch c.Kind {
+	case CondKeystroke:
+		return "keystroke(" + formatKeystroke(c.Key, c.Mask) + ")"
+	case CondMouseButton:
+		return "mousebutton(" + formatButton(c.Button) + ")"
+	case CondActive:
+		return "active"
+	case CondScreen:
+		return "screen(" + c.Computer + ")"
+	case CondConnected:
+		return "connected(" + c.Computer + ")"
+	case CondModifiers:
+		return "modifiers(" + formatModifiers(c.Mask) + ")"
+	case CondConnect:
+		return "connect(" + c.Computer + ")"
+	case CondAnd, CondOr:
+		name := "and"
+		if c.Kind == CondOr {
+			name = "or"
+		}
+		args := make([]string, len(c.Args))
+		for i, a := range c.Args {
+			args[i] = FormatCondition(a)
+		}
+		return name + "(" + strings.Join(args, ", ") + ")"
+	case CondNot:
+		if len(c.Args) == 1 {
+			return "not(" + FormatCondition(c.Args[0]) + ")"
+		}
+		return "not()"
+	}
+	return ""
+}
+
+// FormatAction renders an action in canonical rule syntax.
+func FormatAction(a Action) string {
+	switch a.Kind {
+	case ActionKeystroke, ActionKeyDown, ActionKeyUp:
+		name := "keystroke"
+		if a.Kind == ActionKeyDown {
+			name = "keydown"
+		} else if a.Kind == ActionKeyUp {
+			name = "keyup"
+		}
+		return name + "(" + formatKeystroke(a.Key, a.Mask) + ")"
+	case ActionMouseButton, ActionMouseDown, ActionMouseUp:
+		name := "mousebutton"
+		if a.Kind == ActionMouseDown {
+			name = "mousedown"
+		} else if a.Kind == ActionMouseUp {
+			name = "mouseup"
+		}
+		return name + "(" + formatButton(a.Button) + ")"
+	case ActionSwitchToComputer:
+		return "switchToScreen(" + a.Computer + ")"
+	case ActionSwitchInDirection:
+		return "switchInDirection(" + a.Direction.Name() + ")"
+	case ActionSwitchToNext:
+		return "switchToNextScreen()"
+	case ActionSwitchToPrevious:
+		return "switchToPreviousScreen()"
+	case ActionLockCursor:
+		mode := a.LockMode
+		if mode == "" {
+			mode = "toggle"
+		}
+		return "lockCursorToScreen(" + mode + ")"
+	case ActionToggleCursor:
+		return "toggleCursor()"
+	case ActionToggleEnabled:
+		return "toggleEnabled()"
+	case ActionLaunch:
+		return "launch(" + a.Text + ")"
+	case ActionNotify:
+		return "notify(" + a.Text + ")"
+	case ActionClipboardClear:
+		return "clipboardClear()"
+	case ActionRestartServer:
+		return "restartServer()"
+	}
+	return ""
+}
+
+// FormatRule renders a rule as "condition=actions;release".
+func FormatRule(r Rule) string {
+	out := FormatCondition(r.Condition) + "="
+	acts := make([]string, len(r.Press))
+	for i, a := range r.Press {
+		acts[i] = FormatAction(a)
+	}
+	out += strings.Join(acts, ",")
+	if len(r.Release) > 0 {
+		rel := make([]string, len(r.Release))
+		for i, a := range r.Release {
+			rel[i] = FormatAction(a)
+		}
+		out += ";" + strings.Join(rel, ",")
 	}
 	return out
 }
 
-func splitCall(s string) (string, []string) {
-	s = strings.TrimSpace(s)
-	if i := strings.IndexByte(s, '('); i >= 0 && strings.HasSuffix(s, ")") {
-		args := strings.Split(s[i+1:len(s)-1], ",")
-		for i := range args { args[i] = strings.TrimSpace(args[i]) }
-		return strings.ToLower(strings.TrimSpace(s[:i])), args
+// RuleSummary returns a short human-readable summary of the rule.
+func RuleSummary(r Rule) string {
+	acts := make([]string, len(r.Press))
+	for i, a := range r.Press {
+		acts[i] = FormatAction(a)
 	}
-	return strings.ToLower(s), nil
+	return FormatCondition(r.Condition) + " → " + strings.Join(acts, ", ")
 }
 
-func parseCondition(s string) Condition {
-	name, args := splitCall(s)
-	c := Condition{}
-	switch name {
-	case "keystroke":
-		if len(args) > 0 { c.Key, c.Mask, _ = input.ParseKeystroke(args[0]) }; c.Kind = 0
-	case "mousebutton":
-		if len(args) > 0 { c.Button = parseButton(args[0]) }; c.Kind = 1
-	case "connect":
-		if len(args) > 0 { c.Computer = args[0] }; c.Kind = 2
+// TriggerKey returns the canonical trigger event expression of the rule for
+// conflict detection, or "" when the condition has no input/connect trigger.
+func TriggerKey(r Rule) string { return triggerKey(r.Condition) }
+
+func triggerKey(c Condition) string {
+	switch c.Kind {
+	case CondKeystroke, CondMouseButton, CondConnect:
+		return FormatCondition(c)
+	case CondAnd, CondOr:
+		for _, a := range c.Args {
+			if k := triggerKey(a); k != "" {
+				return k
+			}
+		}
 	}
-	return c
+	return ""
 }
 
-func parseAction(s string, press bool) (Action, bool) {
-	name, args := splitCall(s)
-	a := Action{}
-	switch name {
-	case "keystroke":
-		if len(args) > 0 { a.Key, a.Mask, _ = input.ParseKeystroke(args[0]) }
-		if press { a.Kind = ActionKeyDown } else { a.Kind = ActionKeyUp }
-	case "keydown":
-		if len(args) > 0 { a.Key, a.Mask, _ = input.ParseKeystroke(args[0]) }; a.Kind = ActionKeyDown
-	case "keyup":
-		if len(args) > 0 { a.Key, a.Mask, _ = input.ParseKeystroke(args[0]) }; a.Kind = ActionKeyUp
-	case "mousebutton":
-		if len(args) > 0 { a.Button = parseButton(args[0]) }
-		if press { a.Kind = ActionMouseDown } else { a.Kind = ActionMouseUp }
-	case "mousedown":
-		if len(args) > 0 { a.Button = parseButton(args[0]) }; a.Kind = ActionMouseDown
-	case "mouseup":
-		if len(args) > 0 { a.Button = parseButton(args[0]) }; a.Kind = ActionMouseUp
-	case "switchtoscreen":
-		a.Kind = ActionSwitchToComputer; if len(args) > 0 { a.Computer = args[0] }
-	case "switchindirection":
-		a.Kind = ActionSwitchInDirection; if len(args) > 0 { a.Direction, _ = serverconfig.ParseDirection(args[0]) }
-	case "switchtonextscreen":
-		a.Kind = ActionSwitchToNext
-	case "lockcursortoscreen":
-		a.Kind = ActionLockCursor; a.LockMode = "toggle"; if len(args) > 0 { a.LockMode = strings.ToLower(args[0]) }
-	case "restartserver":
-		a.Kind = ActionRestartServer
-	default:
-		return a, false
+func formatKeystroke(key uint32, mask uint16) string {
+	var parts []string
+	if mask&0x0002 != 0 {
+		parts = append(parts, "Control")
 	}
-	return a, true
+	if mask&0x0004 != 0 {
+		parts = append(parts, "Alt")
+	}
+	if mask&0x0001 != 0 {
+		parts = append(parts, "Shift")
+	}
+	if mask&0x0008 != 0 {
+		parts = append(parts, "Meta")
+	}
+	if mask&0x0010 != 0 {
+		parts = append(parts, "Super")
+	}
+	if mask&0x0020 != 0 {
+		parts = append(parts, "AltGr")
+	}
+	parts = append(parts, keyNameFromID(key))
+	return strings.Join(parts, "+")
 }
 
-func parseButton(s string) uint8 {
-	s = strings.ToLower(strings.TrimSpace(s))
-	switch s { case "left": return 1; case "middle": return 2; case "right": return 3 }
-	if n, err := strconv.Atoi(s); err == nil && n > 0 && n < 256 { return uint8(n) }
-	return 1
+func formatModifiers(mask uint16) string {
+	var parts []string
+	if mask&0x0002 != 0 {
+		parts = append(parts, "Control")
+	}
+	if mask&0x0004 != 0 {
+		parts = append(parts, "Alt")
+	}
+	if mask&0x0001 != 0 {
+		parts = append(parts, "Shift")
+	}
+	if mask&0x0008 != 0 {
+		parts = append(parts, "Meta")
+	}
+	if mask&0x0010 != 0 {
+		parts = append(parts, "Super")
+	}
+	if mask&0x0020 != 0 {
+		parts = append(parts, "AltGr")
+	}
+	return strings.Join(parts, "+")
 }
 
-// Match reports whether a keyboard event triggers a condition.
-func (r Rule) MatchKey(key uint32, mask uint16) bool {
-	return r.Condition.Kind == 0 && r.Condition.Key == key && (mask&r.Condition.Mask) == r.Condition.Mask
+func formatButton(b uint8) string {
+	switch b {
+	case 1:
+		return "left"
+	case 2:
+		return "middle"
+	case 3:
+		return "right"
+	}
+	return fmt.Sprintf("%d", b)
 }
-
-// MatchMouse reports whether a mouse press triggers a condition.
-func (r Rule) MatchMouse(button uint8) bool { return r.Condition.Kind == 1 && r.Condition.Button == button }

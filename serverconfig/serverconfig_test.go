@@ -153,3 +153,17 @@ func TestHotkeyRuleHelpers(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+func TestHotkeyEnabledFieldRoundTrip(t *testing.T) {
+	src := "computers: [a]\nhotkeys:\n  - condition: keystroke(F1)\n    actions: [notify(hi)]\n    enabled: false\n"
+	c, err := Parse(strings.NewReader(src))
+	if err != nil { t.Fatal(err) }
+	if c.Hotkeys[0].Enabled == nil || c.Hotkeys[0].IsEnabled() { t.Fatal("enabled false lost") }
+	again, err := Parse(strings.NewReader(c.Format()))
+	if err != nil || again.Hotkeys[0].IsEnabled() { t.Fatalf("format lost enabled: %v %#v", err, again.Hotkeys) }
+}
+
+func TestHotkeyEnabledDefaultTrue(t *testing.T) {
+	h := Hotkey{Condition: "keystroke(F1)", Actions: []string{"notify(hi)"}}
+	if !h.IsEnabled() { t.Fatal("nil Enabled must mean enabled") }
+}
