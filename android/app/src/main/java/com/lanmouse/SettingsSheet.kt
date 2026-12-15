@@ -4,12 +4,17 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.LayerDrawable
 import android.os.Build
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.Window
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -27,6 +32,7 @@ class SettingsSheet(
     private val onResetTrust: () -> Unit,
 ) {
     private lateinit var dialog: Dialog
+    private var blurredBackground: Bitmap? = null
     private lateinit var root: View
     private lateinit var sheetScroll: ScrollView
     private lateinit var hostField: EditText
@@ -50,6 +56,10 @@ class SettingsSheet(
         bindViews()
         restoreValues()
         bindListeners()
+        dialog.setOnDismissListener {
+            blurredBackground?.recycle()
+            blurredBackground = null
+        }
         dialog.show()
         val window = dialog.window
         if (window != null) {
@@ -69,11 +79,31 @@ class SettingsSheet(
                     insets
                 }
             }
+            applyBackdropBlur(window)
         }
         if (initialErrors.hasErrors) {
             showConnectionErrors(initialErrors)
             sheetScroll.post { sheetScroll.smoothScrollTo(0, 0) }
         }
+    }
+
+    private fun applyBackdropBlur(window: Window) {
+        val scrim = activity.getColor(R.color.sheet_scrim)
+        if (GlassBackdrop.enableSystemBlur(activity, window)) {
+            root.setBackgroundColor(scrim)
+            return
+        }
+        val blurred = GlassBackdrop.captureBlurredBackground(activity)
+        if (blurred == null) {
+            root.setBackgroundColor(scrim)
+            return
+        }
+        blurredBackground = blurred
+        val bg = BitmapDrawable(activity.resources, blurred).apply {
+            gravity = Gravity.FILL
+            setFilterBitmap(true)
+        }
+        root.background = LayerDrawable(arrayOf(bg, ColorDrawable(scrim)))
     }
 
     private fun bindViews() {
