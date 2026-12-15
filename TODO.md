@@ -9,12 +9,16 @@
 - [x] 规格自审
 - [x] 用户审阅规格
 - [x] 进入实现计划（writing-plans）
+- [x] 执行实现计划：Go SetOptions + AAR、SettingsModel、资源、布局、弹层与页面改造
+- [x] 最终验证（Go/Android 单测与 assembleDebug）
+- [x] 部署到 15 Ultra（versionCode 19）并验证弹层打开/返回关闭
+- [ ] 合并分支 feat/android-settings-sheet
 - [x] 执行实现计划（executing-plans）：Task 1-5 全部完成
 - [x] 人工设备检查（安装 app-debug.apk 核对浅/深色与各状态）
 - [x] 修复光标悬浮窗偏移（169px 状态栏 insets）并部署 15 Ultra
 - [x] 合并分支 feat/android-ui-redesign
 
-# Android 设置页（右下角小齿轮）
+# Android 设置页（右下角滑块入口）
 
 - [x] 探索项目上下文（mobile 会话硬编码配置、客户端可配置项）
 - [x] 提供可视化伴侣（Visual Companion）
@@ -25,3 +29,7 @@
 - [x] 规格自审
 - [x] 用户审阅规格
 - [x] 进入实现计划（writing-plans）
+- [x] 执行实现计划：Go SetOptions + AAR、SettingsModel、资源、布局、弹层与页面改造
+- [x] 最终验证（Go/Android 单测与 assembleDebug）
+- [x] 部署到 15 Ultra（versionCode 19）并验证弹层打开/返回关闭
+- [ ] 合并分支 feat/android-settings-sheet
