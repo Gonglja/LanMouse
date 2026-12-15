@@ -107,6 +107,7 @@ const (
 	KeyCoreComputerName = "core/computerName"
 	KeyCoreProcessMode = "core/processMode"
 	KeyCorePreventSleep = "core/preventSleep"
+	KeyCoreAutoStart = "core/autoStart"
 	KeyCoreEnterCommand = "core/enterCommand"
 	KeyCoreExitCommand = "core/exitCommand"
 	KeyCoreEnableEnterCommand = "core/enableEnterCommand"
@@ -166,6 +167,7 @@ func Default(key string) string {
 	case KeyServerClipboardSize: return "3"
 	case KeyClientXScrollScale, KeyClientYScrollScale: return "1"
 	case KeyClientLanguageSync: return "true"
+	case KeyClientDynamicRetry: return "1000"
 	case KeyLogLevel: return "info"
 	}
 	return ""

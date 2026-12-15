@@ -9,6 +9,42 @@ import (
 
 func joined(tt *ui.Tester) string { return strings.Join(tt.Texts(), " | ") }
 
+// TestRoleTabsFitInsideFrame keeps the segmented control's segments inside
+// its frame and equal in width, whatever the language or label length.
+func TestRoleTabsFitInsideFrame(t *testing.T) {
+	prev := currentUILang()
+	setUILang("en")
+	t.Cleanup(func() { setUILang(prev) })
+	a, err := New(t.TempDir() + "/settings.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tt := ui.NewTester(a.view, 1100, 760)
+	frame, ok := tt.Find("Role")
+	if !ok {
+		t.Fatal("role switch frame not found")
+	}
+	server, ok := tt.Find("Server")
+	if !ok {
+		t.Fatal("server tab not found")
+	}
+	client, ok := tt.Find("Client")
+	if !ok {
+		t.Fatal("client tab not found")
+	}
+	for name, r := range map[string]ui.Rect{"Server": server, "Client": client} {
+		if r.X < frame.X-0.5 || r.Y < frame.Y-0.5 || r.X+r.W > frame.X+frame.W+0.5 || r.Y+r.H > frame.Y+frame.H+0.5 {
+			t.Errorf("%s tab %+v escapes role switch frame %+v", name, r, frame)
+		}
+	}
+	if d := server.W - client.W; d > 1 || d < -1 {
+		t.Errorf("tabs not equal width: server %.1f, client %.1f", server.W, client.W)
+	}
+	if server.X+server.W > client.X {
+		t.Errorf("tabs overlap: server %+v, client %+v", server, client)
+	}
+}
+
 func TestRoleTabSeparation(t *testing.T) {
 	a, err := New(t.TempDir() + "/settings.yaml")
 	if err != nil {

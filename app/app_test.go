@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lan-mouse/lan-mouse/internal/config"
 	"github.com/lan-mouse/lan-mouse/internal/logging"
@@ -24,6 +25,25 @@ func TestManagerDefaultServerConfig(t *testing.T) {
 	m.Values.Set(config.KeyCoreComputerName, "host")
 	if err := m.EnsureLayoutConfig(); err != nil { t.Fatal(err) }
 	if m.EffectiveServerConfigPath() == "" { t.Fatal("empty server config path") }
+}
+
+func TestClientReconnectBounds(t *testing.T) {
+	dir := t.TempDir()
+	m, err := config.Open(filepath.Join(dir, "settings.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if min, max := clientReconnectBounds(m); min != time.Second || max != 10*time.Second {
+		t.Fatalf("default bounds = %v/%v, want 1s/10s", min, max)
+	}
+	m.Values.Set(config.KeyClientDynamicRetry, "250")
+	if min, max := clientReconnectBounds(m); min != 250*time.Millisecond || max != 2500*time.Millisecond {
+		t.Fatalf("configured bounds = %v/%v, want 250ms/2.5s", min, max)
+	}
+	m.Values.Set(config.KeyClientDynamicRetry, "0")
+	if min, _ := clientReconnectBounds(m); min != time.Second {
+		t.Fatalf("zero interval bounds = %v, want 1s", min)
+	}
 }
 
 func TestQUICDisabledWhenTLSDisabled(t *testing.T) {

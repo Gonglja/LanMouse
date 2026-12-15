@@ -17,6 +17,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/lan-mouse/lan-mouse/app"
+	"github.com/lan-mouse/lan-mouse/internal/autostart"
 	"github.com/lan-mouse/lan-mouse/internal/config"
 	"github.com/lan-mouse/lan-mouse/internal/layout"
 	"github.com/lan-mouse/lan-mouse/internal/logging"
@@ -108,6 +109,7 @@ type App struct {
 	invertX         *ui.Signal[bool]
 	invertY         *ui.Signal[bool]
 	preventSleep    *ui.Signal[bool]
+	autoStart       *ui.Signal[bool]
 	heartbeatOn     *ui.Signal[bool]
 	win32Foreground *ui.Signal[bool]
 
@@ -223,6 +225,7 @@ func (a *App) initSignals() {
 	a.invertX = ui.NewSignal(false)
 	a.invertY = ui.NewSignal(false)
 	a.preventSleep = ui.NewSignal(false)
+	a.autoStart = ui.NewSignal(false)
 	a.heartbeatOn = ui.NewSignal(true)
 	a.win32Foreground = ui.NewSignal(true)
 
@@ -268,6 +271,8 @@ func (a *App) setRole(role string) {
 	}
 	a.role.Set(role)
 	a.mode.Set(role)
+	a.manager.Values.Set(config.KeyCoreMode, role)
+	_ = a.manager.Save()
 	a.page.Set("overview")
 	a.notice.Set("")
 	a.refreshSecurity()
@@ -337,6 +342,7 @@ func (a *App) loadSignals() {
 	a.invertX.Set(v.BoolDefaulted(config.KeyClientInvertXScroll))
 	a.invertY.Set(v.BoolDefaulted(config.KeyClientInvertYScroll))
 	a.preventSleep.Set(v.BoolDefaulted(config.KeyCorePreventSleep))
+	a.autoStart.Set(v.Bool(config.KeyCoreAutoStart, false))
 	a.heartbeatOn.Set(v.BoolDefaulted(config.KeyServerEnableHeartbeat))
 	a.win32Foreground.Set(v.BoolDefaulted(config.KeyServerWin32KeepForeground))
 
@@ -512,14 +518,25 @@ func (a *App) applySettingsFromSignals() error {
 	v.Set(config.KeyClientInvertXScroll, boolString(a.invertX.Peek()))
 	v.Set(config.KeyClientInvertYScroll, boolString(a.invertY.Peek()))
 	v.Set(config.KeyCorePreventSleep, boolString(a.preventSleep.Peek()))
+	v.Set(config.KeyCoreAutoStart, boolString(a.autoStart.Peek()))
 	v.Set(config.KeyServerEnableHeartbeat, boolString(a.heartbeatOn.Peek()))
 	v.Set(config.KeyServerWin32KeepForeground, boolString(a.win32Foreground.Peek()))
 	if err := a.manager.Save(); err != nil {
 		return err
 	}
+	if err := a.syncAutoStart(a.autoStart.Peek()); err != nil {
+		return fmt.Errorf("%s: %w", tr("Could not update launch at login"), err)
+	}
 	a.log.SetLevel(v.GetDefaulted(config.KeyLogLevel))
 	a.log.Info("settings saved", "file", a.manager.SettingsPath())
 	return nil
+}
+
+func (a *App) syncAutoStart(enable bool) error {
+	if enable {
+		return autostart.Enable()
+	}
+	return autostart.Disable()
 }
 
 func (a *App) syncLocale(tag string) {
@@ -1097,6 +1114,27 @@ func (a *App) releasePower() {
 	if keep != nil {
 		keep()
 	}
+}
+
+func (a *App) lastMode() string {
+	return normalizeMode(a.manager.Values.GetDefaulted(config.KeyCoreMode))
+}
+
+// startLastMode starts the core in the last persisted role. It is used for
+// launch-at-login starts so the computer resumes sharing automatically.
+func (a *App) startLastMode() {
+	mode := a.lastMode()
+	if a.role != nil && a.role.Peek() != mode {
+		a.role.Set(mode)
+	}
+	if a.mode != nil && a.mode.Peek() != mode {
+		a.mode.Set(mode)
+	}
+	if a.busy.Swap(true) {
+		return
+	}
+	a.log.Info("launch at login: starting core", "mode", mode)
+	go a.startCoreMode(mode)
 }
 
 // startFromUI is called from buttons, menus and the tray on the main thread.

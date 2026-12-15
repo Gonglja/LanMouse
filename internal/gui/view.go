@@ -10,13 +10,15 @@ import (
 
 var (
 	rootStyle     = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Direction(s.Horizontal))
-	sidebarStyle  = s.Of(s.Width(176), s.Height(s.Fill), s.Padding(10), s.Gap(10), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+	sidebarStyle  = s.Of(s.Width(168), s.Height(s.Fill), s.Padding(10), s.Gap(10), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 	mainStyle     = s.Of(s.Grow(1), s.Height(s.Fill), s.Direction(s.Vertical), s.Background(s.Palette.Background))
-	topBarStyle   = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Padding(12, 18), s.Gap(12), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
-	scrollStyle   = s.Of(s.Width(s.Fill), s.Grow(1), s.Padding(18))
-	contentStyle  = s.Of(s.Width(s.Fill), s.Gap(16))
-	cardStyle     = s.Of(s.Width(s.Fill), s.Padding(18), s.Gap(12), s.Radius(10), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
-	rowStyle      = s.Of(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center))
+	topBarStyle   = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Padding(10, 16), s.Gap(10), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+	scrollStyle   = s.Of(s.Width(s.Fill), s.Grow(1), s.Padding(16))
+	contentStyle  = s.Of(s.Width(s.Fill), s.Gap(14))
+	cardStyle     = s.Of(s.Width(s.Fill), s.Padding(16), s.Gap(10), s.Radius(10), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+	rowStyle      = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center))
+	rowWrapStyle  = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Wrap(true))
+	stepBtnStyle  = s.Of(s.Width(32), s.Padding(0), s.Justify(s.Center))
 	titleStyle    = s.Of(s.FontSize(22), s.FontWeight(s.Bold))
 	headingStyle  = s.Of(s.FontSize(16), s.FontWeight(s.Bold))
 	mutedStyle    = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
@@ -26,7 +28,42 @@ var (
 	gridCellStyle = s.Of(s.Grow(1), s.Padding(10), s.Gap(6), s.Radius(8), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 	dragCardStyle = s.Of(s.Width(s.Fill), s.Padding(10), s.Gap(4), s.Radius(8), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Cursor(s.CursorGrab))
 	monoStyle     = s.Of(s.Font("monospace"), s.FontSize(12))
+
+	// The role switch is a segmented control: a recessed track holding two
+	// equal segments that share its width, so neither can spill past the
+	// frame.
+	roleSwitchStyle = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(2), s.Padding(2), s.Radius(9), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+	roleTabStyle    = s.Of(s.Width(0), s.Grow(1), s.NoShrink(false), s.MaxLines(1), s.Padding(5, 6), s.Radius(7), s.BorderWidth(0), s.Justify(s.Center), s.FontSize(12))
+	roleTabActive   = s.Of(roleTabStyle, s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText), s.FontWeight(s.Semibold), s.Hover(s.Background(s.Palette.AccentHover)), s.Pressed(s.Background(s.Palette.AccentPressed)))
+	roleTabIdle     = s.Of(roleTabStyle, s.Background(s.Palette.Background), s.TextColor(s.Palette.TextMuted), s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)), s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Text)))
 )
+
+// primaryAction, secondaryAction and dangerAction keep buttons consistent:
+// at most one primary action per card, plain buttons for everything else and
+// a red label for destructive actions.
+func primaryAction(label string, disabled func() bool, onClick func()) {
+	btn := ui.PrimaryButton(label)
+	if disabled != nil {
+		btn.Disabled(disabled)
+	}
+	btn.OnClick(onClick)
+}
+
+func secondaryAction(label string, disabled func() bool, onClick func()) {
+	btn := ui.Button(label)
+	if disabled != nil {
+		btn.Disabled(disabled)
+	}
+	btn.OnClick(onClick)
+}
+
+func dangerAction(label string, onClick func()) {
+	ui.Button(label).Style(s.TextColor(s.Palette.Danger)).OnClick(onClick)
+}
+
+func stepButton(label string, onClick func()) {
+	ui.Button(label).Style(stepBtnStyle).OnClick(onClick)
+}
 
 func modeName(v string) string {
 	if v == "client" {
@@ -159,29 +196,23 @@ func (a *App) sidebar(role string) {
 
 // roleTabs renders the server/client switch at the top-left of the window.
 func (a *App) roleTabs() {
-	ui.Row().Style(s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(4), s.Padding(3), s.Radius(8), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border))).Children(func() {
+	ui.Row().Style(roleSwitchStyle).Role(ui.RoleRadioGroup).Label(tr("Role")).Children(func() {
 		a.roleTab("server", tr("Server"))
 		a.roleTab("client", tr("Client"))
 	})
 }
 
 func (a *App) roleTab(role, label string) {
-	ui.Button(label).Style(
-		s.Grow(1),
-		s.Radius(6),
-		s.Background(func() s.Color {
+	ui.Button(label).
+		Role(ui.RoleRadio).
+		Checked(func() bool { return a.role.Get() == role }).
+		Style(s.Dynamic(func() s.Attr {
 			if a.role.Get() == role {
-				return s.Palette.Accent
+				return roleTabActive
 			}
-			return s.Palette.Background
-		}),
-		s.TextColor(func() s.Color {
-			if a.role.Get() == role {
-				return s.Palette.AccentText
-			}
-			return s.Palette.Text
-		}),
-	).OnClick(func() { a.setRole(role) })
+			return roleTabIdle
+		})).
+		OnClick(func() { a.setRole(role) })
 }
 
 func (a *App) topBar() {
@@ -200,11 +231,11 @@ func (a *App) topBar() {
 			ui.Text(a.status).Style(s.Of(s.FontSize(12), s.FontWeight(s.Medium)))
 		})
 		ui.Show(func() bool { return a.isServer() }, func() {
-			ui.PrimaryButton(tr("Start server")).Disabled(func() bool { return a.running.Get() || a.busy.Load() }).OnClick(func() { a.startFromUI("server") })
+			primaryAction(tr("Start server"), func() bool { return a.running.Get() || a.busy.Load() }, func() { a.startFromUI("server") })
 		}, func() {
-			ui.PrimaryButton(tr("Start client")).Disabled(func() bool { return a.running.Get() || a.busy.Load() }).OnClick(func() { a.startFromUI("client") })
+			primaryAction(tr("Start client"), func() bool { return a.running.Get() || a.busy.Load() }, func() { a.startFromUI("client") })
 		})
-		ui.Button(tr("Stop")).Disabled(func() bool { return !a.running.Get() }).OnClick(a.stopFromUI)
+		secondaryAction(tr("Stop"), func() bool { return !a.running.Get() }, a.stopFromUI)
 	})
 }
 
@@ -229,18 +260,6 @@ func (a *App) toggleRow(label, desc string, sig *ui.Signal[bool]) {
 	})
 }
 
-func (a *App) protocolCard() {
-	card(tr("wire protocol"), func() {
-		ui.Text(tr("Implements wire protocol protocol v1.0–1.8: TLS pinned identities, clipboard chunking, multi-monitor edge links, scroll scaling, option negotiation, keep-alives and native OS input injection.")).Style(mutedStyle)
-		ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.Gap(8))).Children(func() {
-			ui.Badge(tr("1.8 protocol"))
-			ui.Badge(tr("TLS + fingerprints"))
-			ui.Badge(tr("Clipboard"))
-			ui.Badge(tr("MyGo native UI"))
-		})
-	})
-}
-
 func (a *App) overviewView() {
 	if a.isClient() {
 		a.clientOverviewView()
@@ -260,8 +279,7 @@ func (a *App) serverOverviewView() {
 			})))
 			ui.Text(a.status).Style(s.Of(s.FontSize(19), s.FontWeight(s.Bold)))
 			ui.Spacer()
-			ui.PrimaryButton(tr("Start server")).Disabled(func() bool { return a.running.Get() || a.busy.Load() }).OnClick(func() { a.startFromUI("server") })
-			ui.Button(tr("Stop core")).Disabled(func() bool { return !a.running.Get() }).OnClick(a.stopFromUI)
+			secondaryAction(tr("Server settings"), nil, func() { a.page.Set("settings") })
 		})
 		ui.Text(a.statusDetail).Style(s.TextColor(s.Palette.TextMuted))
 		ui.Divider()
@@ -272,22 +290,6 @@ func (a *App) serverOverviewView() {
 			ui.Field(tr("Server config"), func() { ui.Text(a.serverConfigPath).Selectable().Style(smallStyle) })
 		})
 	})
-	card(tr("Quick setup"), func() {
-		ui.Text(tr("Configure this server and the clients it shares with. Changes are saved to the YAML settings file.")).Style(mutedStyle)
-		ui.Form(func() {
-			ui.Field(tr("Computer name"), func() { ui.TextInput(a.computerName).Placeholder("my-computer").Label(tr("Computer name")) })
-			ui.Field(tr("Listen interface"), func() {
-				ui.TextInput(a.interfaceAddr).Placeholder(tr("0.0.0.0 (all interfaces)")).Label(tr("Listen interface"))
-			})
-			ui.Field(tr("Port"), func() { ui.TextInput(a.port).Placeholder("24800").Label(tr("Port")).Style(s.Width(140)) })
-		})
-		ui.Row().Style(rowStyle).Children(func() {
-			ui.PrimaryButton(tr("Save settings")).OnClick(a.saveSettings)
-			ui.Button(tr("Save & start")).OnClick(func() { a.startFromUI("server") })
-			ui.Text(a.notice).Style(s.Grow(1), mutedStyle)
-		})
-	})
-	a.protocolCard()
 }
 
 func (a *App) clientOverviewView() {
@@ -301,8 +303,7 @@ func (a *App) clientOverviewView() {
 			})))
 			ui.Text(a.status).Style(s.Of(s.FontSize(19), s.FontWeight(s.Bold)))
 			ui.Spacer()
-			ui.PrimaryButton(tr("Start client")).Disabled(func() bool { return a.running.Get() || a.busy.Load() }).OnClick(func() { a.startFromUI("client") })
-			ui.Button(tr("Stop core")).Disabled(func() bool { return !a.running.Get() }).OnClick(a.stopFromUI)
+			secondaryAction(tr("Client settings"), nil, func() { a.page.Set("settings") })
 		})
 		ui.Text(a.statusDetail).Style(s.TextColor(s.Palette.TextMuted))
 		ui.Divider()
@@ -311,31 +312,14 @@ func (a *App) clientOverviewView() {
 			ui.Field(tr("Settings file"), func() { ui.Text(a.SettingsFile()).Selectable().Style(smallStyle) })
 		})
 	})
-	card(tr("Quick setup"), func() {
-		ui.Text(tr("Choose the server this computer connects to. Changes are saved to the YAML settings file.")).Style(mutedStyle)
-		ui.Form(func() {
-			ui.Field(tr("Computer name"), func() { ui.TextInput(a.computerName).Placeholder("my-computer").Label(tr("Computer name")) })
-			ui.Field(tr("Remote server"), func() { ui.TextInput(a.remoteHost).Placeholder("192.168.1.10").Label(tr("Remote server")) })
-			ui.Field(tr("Port"), func() { ui.TextInput(a.port).Placeholder("24800").Label(tr("Port")).Style(s.Width(140)) })
-			ui.Field(tr("Reconnect interval"), func() {
-				ui.TextInput(a.retryInterval).Placeholder("1000").Label(tr("Reconnect interval (ms)")).Style(s.Width(160))
-			})
-		})
-		ui.Row().Style(rowStyle).Children(func() {
-			ui.PrimaryButton(tr("Save settings")).OnClick(a.saveSettings)
-			ui.Button(tr("Save & start")).OnClick(func() { a.startFromUI("client") })
-			ui.Text(a.notice).Style(s.Grow(1), mutedStyle)
-		})
-	})
-	a.protocolCard()
 }
 
 func (a *App) computersView() {
 	card(tr("Add a computer"), func() {
 		ui.Text(tr("Each remote desktop that participates in the share needs a computer entry. Names may contain letters, digits, dots, underscores and interior hyphens.")).Style(mutedStyle)
-		ui.Row().Style(s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center))).Children(func() {
+		ui.Row().Style(rowStyle).Children(func() {
 			ui.TextInput(a.newComputer).Placeholder(tr("e.g. laptop or workstation.local")).OnSubmit(a.addComputer).Label(tr("New computer")).Style(s.Grow(1))
-			ui.PrimaryButton(tr("Add computer")).OnClick(a.addComputer)
+			primaryAction(tr("Add computer"), nil, a.addComputer)
 		})
 	})
 	card(tr("Configured computers"), func() {
@@ -357,14 +341,14 @@ func (a *App) computersView() {
 						ui.Show(func() bool { return strings.EqualFold(a.computerName.Get(), name) }, func() {
 							ui.Badge(tr("SERVER")).Style(s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText))
 						})
-						ui.Button(tr("Set as server")).Disabled(func() bool { return strings.EqualFold(a.computerName.Get(), name) }).OnClick(func() { a.setServerComputer(name) })
-						ui.Button(tr("Remove")).OnClick(func() { a.removeComputer(name) })
+						secondaryAction(tr("Set as server"), func() bool { return strings.EqualFold(a.computerName.Get(), name) }, func() { a.setServerComputer(name) })
+						dangerAction(tr("Remove"), func() { a.removeComputer(name) })
 					})
 				})
 			})
 		})
 		ui.Row().Style(rowStyle).Children(func() {
-			ui.Button(tr("Save settings")).OnClick(a.saveSettings)
+			primaryAction(tr("Save settings"), nil, a.saveSettings)
 			ui.Text(a.notice).Style(s.Grow(1), mutedStyle)
 		})
 	})
@@ -373,46 +357,27 @@ func (a *App) computersView() {
 func (a *App) layoutView() {
 	card(tr("Monitor arrangement"), func() {
 		ui.Text(tr("Drag monitors freely to match their physical arrangement. Screens snap to nearby edges; touching edges with overlap create switch links. Resolutions scale proportionally and update automatically.")).Style(mutedStyle)
-		ui.Row().Style(rowStyle).Children(func() {
-			ui.Button(tr("Auto arrange")).OnClick(a.autoArrangeLayout)
-			ui.Button(tr("Refresh resolutions")).OnClick(a.refreshMonitorResolutions)
-			ui.PrimaryButton(tr("Apply layout")).OnClick(a.applyLayoutToConfig)
-		})
-		ui.Row().Style(rowStyle).Children(func() {
-			ui.Button("−").OnClick(func() { a.adjustLayoutZoom(1 / 1.25) })
-			ui.Text(func() string { return layoutZoomPercent(a.layoutZoom.Get()) }).Style(s.Of(s.Width(46), mutedStyle))
-			ui.Button("+").OnClick(func() { a.adjustLayoutZoom(1.25) })
-			ui.Button(tr("Reset zoom")).OnClick(a.resetLayoutZoom)
-			ui.Text(tr("Scroll over the canvas to zoom.")).Style(smallStyle)
-		})
-		ui.Divider()
-		ui.Dynamic(a.monitorCanvas)
-		ui.Text(tr("Placed monitors")).Style(sectionStyle)
-		ui.Dynamic(a.monitorList)
-		ui.Divider()
-		ui.Dynamic(a.unplacedComputers)
-		ui.Text(a.notice).Style(mutedStyle)
-	})
-	card(tr("Server configuration (server.yaml)"), func() {
-		ui.Text(tr("Advanced link/option/hotkey editor. The file is validated as YAML before saving.")).Style(mutedStyle)
-		ui.Text(a.serverConfigPath).Style(smallStyle).Selectable()
-		ui.TextArea(a.serverConfig).Lines(10, 24).Label(tr("Server configuration")).Style(s.Of(s.Width(s.Fill), s.MinHeight(190), monoStyle))
-		ui.Row().Style(rowStyle).Children(func() {
-			ui.PrimaryButton(tr("Validate & save")).OnClick(func() {
-				if err := a.saveServerConfig(); err != nil {
-					a.notice.Set(err.Error())
-					return
-				}
-				a.notice.Set(tr("Server configuration saved."))
-			})
-			ui.Button(tr("Reload from disk")).OnClick(func() { a.reloadServerConfig(); a.notice.Set(tr("Reloaded server configuration from disk.")) })
-			ui.Button(tr("Open layout file")).OnClick(func() {
+		ui.Row().Style(rowWrapStyle).Children(func() {
+			primaryAction(tr("Apply layout"), nil, a.applyLayoutToConfig)
+			secondaryAction(tr("Auto arrange"), nil, a.autoArrangeLayout)
+			secondaryAction(tr("Refresh resolutions"), nil, a.refreshMonitorResolutions)
+			secondaryAction(tr("Open layout file"), nil, func() {
 				if a.serverConfigPath.Peek() != "" {
 					_ = mygo.Shell.OpenPath(a.serverConfigPath.Peek())
 				}
 			})
-			ui.Text(a.notice).Style(s.Grow(1), mutedStyle)
 		})
+		ui.Dynamic(a.monitorCanvas)
+		ui.Row().Style(rowStyle).Children(func() {
+			stepButton("−", func() { a.adjustLayoutZoom(1 / 1.25) })
+			ui.Text(func() string { return layoutZoomPercent(a.layoutZoom.Get()) }).Style(s.Of(s.Width(46), mutedStyle))
+			stepButton("+", func() { a.adjustLayoutZoom(1.25) })
+			secondaryAction(tr("Reset zoom"), nil, a.resetLayoutZoom)
+			ui.Text(tr("Scroll to zoom · right-click a monitor to remove it.")).Style(s.Grow(1), smallStyle)
+		})
+		ui.Divider()
+		ui.Dynamic(a.unplacedComputers)
+		ui.Text(a.notice).Style(mutedStyle)
 	})
 }
 
@@ -429,8 +394,8 @@ func (a *App) hotkeysView() {
 			})
 		})
 		ui.Row().Style(rowStyle).Children(func() {
-			ui.PrimaryButton(tr("Add hotkey")).OnClick(a.addHotkey)
-			ui.Button(tr("Reload from server config")).OnClick(a.reloadHotkeysFromConfig)
+			primaryAction(tr("Add hotkey"), nil, a.addHotkey)
+			secondaryAction(tr("Reload from server config"), nil, a.reloadHotkeysFromConfig)
 			ui.Text(a.notice).Style(s.Grow(1), mutedStyle)
 		})
 	})
@@ -442,14 +407,11 @@ func (a *App) hotkeysView() {
 				ui.For(a.hotkeyLines, func(line string) string { return line }, func(line string) {
 					ui.Row().Style(s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Padding(10, 12), s.Radius(8), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border))).Children(func() {
 						ui.Text(line).Style(s.Grow(1), monoStyle).Selectable()
-						ui.Button(tr("Remove")).OnClick(func() { a.removeHotkey(line) })
+						dangerAction(tr("Remove"), func() { a.removeHotkey(line) })
 					})
 				})
 			})
 		})
-	})
-	card(tr("Supported conditions and actions"), func() {
-		ui.Text(tr("Conditions: keystroke(...), mousepress(...), and boolean combinations (and, or, not) with active, screen(name), connected, modifiers, etc. Actions include switchToScreen(name), switchInDirection(left|right|up|down), toggleCursor(), lockCursorToScreen(toggle), mousebutton(...), keystroke(...), and screenSaver().")).Style(mutedStyle)
 	})
 }
 
@@ -461,9 +423,12 @@ func (a *App) settingsView() {
 			})
 		})
 		ui.Row().Style(rowStyle).Children(func() {
-			ui.PrimaryButton(tr("Apply language")).OnClick(a.applyLanguage)
+			primaryAction(tr("Apply language"), nil, a.applyLanguage)
 			ui.Text(a.notice).Style(s.Grow(1), mutedStyle)
 		})
+	})
+	card(tr("Startup"), func() {
+		a.toggleRow(tr("Launch at login"), tr("Start Lan Mouse automatically when you sign in, using the last role."), a.autoStart)
 	})
 	if a.isServer() {
 		card(tr("Server & network"), func() {
@@ -548,11 +513,9 @@ func (a *App) settingsView() {
 			a.toggleRow(tr("Invert vertical scroll"), tr("Reverse vertical wheel direction."), a.invertY)
 		})
 	}
-	card(tr("Save"), func() {
-		ui.Row().Style(rowStyle).Children(func() {
-			ui.PrimaryButton(tr("Save settings")).OnClick(a.saveSettings)
-			ui.Text(a.notice).Style(s.Grow(1), mutedStyle)
-		})
+	ui.Row().Style(rowStyle).Children(func() {
+		primaryAction(tr("Save settings"), nil, a.saveSettings)
+		ui.Text(a.notice).Style(s.Grow(1), mutedStyle)
 	})
 }
 
@@ -566,17 +529,16 @@ func (a *App) securityView() {
 		a.toggleRow(tr("Enable TLS"), tr("Encrypt all protocol traffic and require peer certificates."), a.tlsEnabled)
 		a.toggleRow(tr("Check peer fingerprints"), tr("Pin peer certificates and trust new fingerprints on first use."), a.checkPeers)
 		ui.Row().Style(rowStyle).Children(func() {
-			ui.PrimaryButton(tr("Generate / load identity")).OnClick(func() {
+			primaryAction(tr("Generate / load identity"), nil, func() {
 				if err := a.generateIdentity(); err != nil {
 					a.showError(tr("TLS identity error"), err)
 					a.notice.Set(err.Error())
 				}
 			})
-			ui.Button(tr("Copy fingerprint")).Disabled(func() bool { return a.fingerprint.Get() == "" }).OnClick(func() {
+			secondaryAction(tr("Copy fingerprint"), func() bool { return a.fingerprint.Get() == "" }, func() {
 				mygo.Clipboard.WriteText(a.fingerprint.Peek())
 				a.notice.Set(tr("Fingerprint copied to the system clipboard."))
 			})
-			ui.Button(tr("Save settings")).OnClick(a.saveSettings)
 		})
 	})
 	card(tr("Local certificate fingerprint"), func() {
@@ -606,8 +568,8 @@ func (a *App) securityView() {
 		ui.Text(tr("Review peers recorded by trust-on-first-use. Remove this file when you want to re-verify a peer.")).Style(mutedStyle)
 		ui.TextArea(a.trustedText).ReadOnly(true).Lines(6, 16).Label(tr("Trusted peer fingerprints")).Style(s.Of(s.Width(s.Fill), s.MinHeight(120), monoStyle))
 		ui.Row().Style(rowStyle).Children(func() {
-			ui.Button(tr("Refresh")).OnClick(a.refreshSecurity)
-			ui.Button(tr("Clear trusted peers")).OnClick(func() {
+			secondaryAction(tr("Refresh"), nil, a.refreshSecurity)
+			dangerAction(tr("Clear trusted peers"), func() {
 				go func() {
 					res, err := mygo.Dialog.Message(mygo.MessageOptions{
 						Type: mygo.MessageWarning, Title: tr("Clear trusted peers?"),
@@ -641,16 +603,16 @@ func (a *App) logsView() {
 		ui.Text(tr("Live log output from the in-process core. File: ") + path).Style(mutedStyle)
 		ui.TextArea(a.logText).ReadOnly(true).Lines(18, 30).Label(tr("Core log")).Style(s.Of(s.Width(s.Fill), s.Grow(1), s.MinHeight(320), monoStyle))
 		ui.Row().Style(rowStyle).Children(func() {
-			ui.Button(tr("Copy log")).OnClick(func() {
+			secondaryAction(tr("Copy log"), nil, func() {
 				mygo.Clipboard.WriteText(a.logText.Peek())
 				a.notice.Set(tr("Log copied to the system clipboard."))
 			})
-			ui.Button(tr("Clear log")).OnClick(func() {
+			dangerAction(tr("Clear log"), func() {
 				a.logBuf.Clear()
 				a.logText.Set("")
 				a.notice.Set(tr("Log buffer cleared."))
 			})
-			ui.Button(tr("Refresh")).OnClick(func() { a.logText.Set(a.logBuf.String()) })
+			secondaryAction(tr("Refresh"), nil, func() { a.logText.Set(a.logBuf.String()) })
 			ui.Text(a.notice).Style(s.Grow(1), mutedStyle)
 		})
 	})

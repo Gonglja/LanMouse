@@ -162,12 +162,15 @@ func Start(opts Options) (*Core, error) {
 		if h := strings.TrimSpace(opts.Host); h != "" {
 			hosts = []string{h}
 		}
+		reconnectMin, reconnectMax := clientReconnectBounds(m)
 		cl := client.New(client.Options{
 			Settings: m.Values, Input: backend, Log: log,
 			ServerHosts: hosts,
 			Port: m.Values.IntDefaulted(config.KeyCorePort), TLSConfig: tlsCfg,
 			QUIC: useQUIC,
 			Name: m.Values.GetDefaulted(config.KeyCoreComputerName),
+			ReconnectMin: reconnectMin,
+			ReconnectMax: reconnectMax,
 		})
 		go func(){ if err := cl.Run(); err != nil { log.Error("client stopped", "error", err) } }()
 		core.Client = cl
@@ -198,6 +201,15 @@ func protocolDisplayName(m *config.Manager) string {
 	case "synergy", "Synergy": return "Synergy"
 	default: return "Barrier"
 	}
+}
+
+// clientReconnectBounds derives the exponential reconnect bounds from the
+// configured client/dynamicConnectionInterval (milliseconds).
+func clientReconnectBounds(m *config.Manager) (time.Duration, time.Duration) {
+	ms := m.Values.IntDefaulted(config.KeyClientDynamicRetry)
+	if ms <= 0 { ms = 1000 }
+	min := time.Duration(ms) * time.Millisecond
+	return min, min * 10
 }
 
 // quicEnabled reports whether the QUIC transport should be used for this

@@ -23,7 +23,9 @@ func titleWord(s string) string {
 }
 
 // Run starts the MyGo desktop event loop and the management UI.
-func Run() error {
+// When autoStart is true (launch at login), the window stays hidden in the
+// tray and the core starts automatically in the last persisted mode.
+func Run(autoStart bool) error {
 	mygo.App.SetName("Lan Mouse")
 	mygo.App.SetVersion(version.Version)
 	mygo.App.SetLanguages("zh-Hans", "en")
@@ -51,10 +53,15 @@ func Run() error {
 	mygo.App.OnBeforeQuit(func(_ *mygo.QuitEvent) { a.Shutdown() })
 
 	mygo.App.WhenReady(func() {
-		a.ShowWindow()
+		if !autoStart {
+			a.ShowWindow()
+		}
 		a.setupTray()
 		a.registerShortcuts()
 		go a.pollLoop()
+		if autoStart {
+			a.startLastMode()
+		}
 	})
 	if err := mygo.App.Run(); err != nil {
 		a.Shutdown()

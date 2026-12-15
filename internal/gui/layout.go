@@ -428,24 +428,8 @@ func (a *App) monitorCanvas() {
 					dy := int(math.Round(float64(at.Y) / float64(scale)))
 					a.commitMonitorMove(mon.Name, mon.X+dx, mon.Y+dy)
 				},
-			})
-		}
-	})
-}
-
-// monitorList renders the numeric arrangement of placed monitors.
-func (a *App) monitorList() {
-	mons := a.monitors.Get()
-	if len(mons) == 0 {
-		return
-	}
-	ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(6))).Children(func() {
-		for _, mon := range mons {
-			mon := mon
-			ui.Row().Style(s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Padding(8, 10), s.Radius(8), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border))).Children(func() {
-				ui.Text(mon.Name).Style(s.FontWeight(s.Bold))
-				ui.Textf("%d×%d @ (%d, %d)", mon.W, mon.H, mon.X, mon.Y).Style(smallStyle).Style(s.Grow(1))
-				ui.Button(tr("Remove from layout")).OnClick(func() { a.removeMonitorFromLayout(mon.Name) })
+			}).ContextMenu(func(m *ui.Menu) {
+				m.Item(tr("Remove from layout")).Danger().OnClick(func() { a.removeMonitorFromLayout(mon.Name) })
 			})
 		}
 	})
@@ -480,7 +464,7 @@ func (a *App) unplacedComputers() {
 					Drag(name).
 					Children(func() {
 						ui.Text(name).Style(s.FontWeight(s.Bold))
-						ui.Button(tr("Place")).OnClick(func() { a.placeUnplacedComputer(name) })
+						secondaryAction(tr("Place"), nil, func() { a.placeUnplacedComputer(name) })
 					})
 			}
 		})
