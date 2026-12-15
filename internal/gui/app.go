@@ -94,6 +94,7 @@ type App struct {
 	enterCommand    *ui.Signal[string]
 	exitCommand     *ui.Signal[string]
 	tlsEnabled      *ui.Signal[bool]
+	quicEnabled     *ui.Signal[bool]
 	checkPeers      *ui.Signal[bool]
 	clipboardOn     *ui.Signal[bool]
 	relativeMoves   *ui.Signal[bool]
@@ -208,6 +209,7 @@ func (a *App) initSignals() {
 	a.enterCommand = ui.NewSignal("")
 	a.exitCommand = ui.NewSignal("")
 	a.tlsEnabled = ui.NewSignal(true)
+	a.quicEnabled = ui.NewSignal(true)
 	a.checkPeers = ui.NewSignal(true)
 	a.clipboardOn = ui.NewSignal(true)
 	a.relativeMoves = ui.NewSignal(false)
@@ -321,6 +323,7 @@ func (a *App) loadSignals() {
 	a.enterCommand.Set(v.GetDefaulted(config.KeyCoreEnterCommand))
 	a.exitCommand.Set(v.GetDefaulted(config.KeyCoreExitCommand))
 	a.tlsEnabled.Set(v.BoolDefaulted(config.KeySecurityTLS))
+	a.quicEnabled.Set(v.BoolDefaulted(config.KeyCoreQuic))
 	a.checkPeers.Set(v.BoolDefaulted(config.KeySecurityCheckPeers))
 	a.clipboardOn.Set(v.BoolDefaulted(config.KeyServerEnableClipboard))
 	a.relativeMoves.Set(v.BoolDefaulted(config.KeyServerRelativeMouse))
@@ -495,6 +498,7 @@ func (a *App) applySettingsFromSignals() error {
 	v.Set(config.KeyCoreEnterCommand, a.enterCommand.Peek())
 	v.Set(config.KeyCoreExitCommand, a.exitCommand.Peek())
 	v.Set(config.KeySecurityTLS, boolString(a.tlsEnabled.Peek()))
+	v.Set(config.KeyCoreQuic, boolString(a.quicEnabled.Peek()))
 	v.Set(config.KeySecurityCheckPeers, boolString(a.checkPeers.Peek()))
 	v.Set(config.KeyServerEnableClipboard, boolString(a.clipboardOn.Peek()))
 	v.Set(config.KeyServerRelativeMouse, boolString(a.relativeMoves.Peek()))

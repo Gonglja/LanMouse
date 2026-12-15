@@ -22,3 +22,11 @@ func TestTranslations(t *testing.T) {
 		t.Fatalf("en translation = %q", got)
 	}
 }
+
+func TestQUICTranslationExists(t *testing.T) {
+	setUILang("zh-Hans")
+	if tr("Enable QUIC transport") == "Enable QUIC transport" {
+		t.Fatal("missing zh-Hans translation for QUIC toggle")
+	}
+	setUILang("en")
+}

@@ -481,6 +481,7 @@ func (a *App) settingsView() {
 			ui.Divider()
 			a.toggleRow(tr("Prevent sleep while sharing"), tr("Keep the computer awake while Lan Mouse is running."), a.preventSleep)
 			a.toggleRow(tr("Server keep-alive"), tr("Send periodic CALV keep-alives and disconnect dead clients."), a.heartbeatOn)
+			a.toggleRow(tr("Enable QUIC transport"), tr("Serve the wire protocol over QUIC (UDP) on the same port as TCP; requires TLS."), a.quicEnabled)
 			a.toggleRow(tr("Win32 keep foreground"), tr("Ask Windows to keep the server process responsive for global hooks."), a.win32Foreground)
 		})
 		card(tr("Server options"), func() {
@@ -532,6 +533,7 @@ func (a *App) settingsView() {
 			})
 			ui.Divider()
 			a.toggleRow(tr("Prevent sleep while sharing"), tr("Keep the computer awake while Lan Mouse is running."), a.preventSleep)
+			a.toggleRow(tr("Enable QUIC transport"), tr("Try QUIC (UDP) first and fall back to TCP when the server does not support it; requires TLS."), a.quicEnabled)
 		})
 		card(tr("Client options"), func() {
 			ui.Form(func() {
