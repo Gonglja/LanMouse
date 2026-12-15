@@ -54,19 +54,19 @@ func (s *Session) setStatus(state, detail string) {
 	}
 }
 
-func (s *Session) Start(cfg Config) string {
-	host := strings.TrimSpace(cfg.Host)
+func (s *Session) Start(host string, port int, name, dataDir string) string {
+	host = strings.TrimSpace(host)
 	if host == "" {
 		return "server address is required"
 	}
-	if cfg.DataDir == "" {
+	if dataDir == "" {
 		return "data dir is required"
 	}
-	if cfg.Port <= 0 {
-		cfg.Port = 24800
+	if port <= 0 {
+		port = 24800
 	}
-	if strings.TrimSpace(cfg.Name) == "" {
-		cfg.Name = "Android"
+	if strings.TrimSpace(name) == "" {
+		name = "Android"
 	}
 
 	s.mu.Lock()
@@ -86,18 +86,18 @@ func (s *Session) Start(cfg Config) string {
 		return err.Error()
 	}
 
-	store, err := loadTrustStore(filepath.Join(cfg.DataDir, "trusted_server.json"))
+	store, err := loadTrustStore(filepath.Join(dataDir, "trusted_server.json"))
 	if err != nil {
 		return fail(err)
 	}
 	store.onNewPin = func(host, fp string) {
 		s.setStatus("waiting_peer", "confirm on PC: "+fp)
 	}
-	tlsCfg, err := mobileTLSConfig(cfg.DataDir, host, store)
+	tlsCfg, err := mobileTLSConfig(dataDir, host, store)
 	if err != nil {
 		return fail(err)
 	}
-	log := logging.NewWithBuffer("info", filepath.Join(cfg.DataDir, "lan-mouse.log"), logging.NewBuffer(500))
+	log := logging.NewWithBuffer("info", filepath.Join(dataDir, "lan-mouse.log"), logging.NewBuffer(500))
 	settings := config.New()
 	settings.Set(config.KeySecurityTLS, "true")
 	settings.Set(config.KeySecurityCheckPeers, "true")
@@ -116,8 +116,8 @@ func (s *Session) Start(cfg Config) string {
 	s.setStatus("connecting", host)
 	cl := client.New(client.Options{
 		Settings: settings, Input: s.backend, Log: log,
-		ServerHosts: []string{host}, Port: cfg.Port, TLSConfig: tlsCfg,
-		QUIC: true, Name: cfg.Name,
+		ServerHosts: []string{host}, Port: port, TLSConfig: tlsCfg,
+		QUIC: true, Name: name,
 		ReconnectMin: time.Second, ReconnectMax: 10 * time.Second,
 		OnError: func(err error) { s.onClientError(host, err) },
 	})

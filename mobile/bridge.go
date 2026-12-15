@@ -23,11 +23,3 @@ type Bridge interface {
 type StatusListener interface {
 	OnStatus(state, detail string)
 }
-
-// Config holds the manual connection settings from the Android UI.
-type Config struct {
-	Host    string
-	Port    int
-	Name    string
-	DataDir string
-}

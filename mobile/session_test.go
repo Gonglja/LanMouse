@@ -53,10 +53,10 @@ func waitFor(t *testing.T, timeout time.Duration, cond func() bool) {
 
 func TestSessionValidation(t *testing.T) {
 	s := NewSession(&recordBridge{})
-	if msg := s.Start(Config{Host: "", DataDir: t.TempDir()}); msg == "" {
+	if msg := s.Start("", 0, "", t.TempDir()); msg == "" {
 		t.Fatal("empty host must fail")
 	}
-	if msg := s.Start(Config{Host: "10.0.0.2", DataDir: ""}); msg == "" {
+	if msg := s.Start("10.0.0.2", 0, "", ""); msg == "" {
 		t.Fatal("empty data dir must fail")
 	}
 	if s.Status() != "stopped" {
@@ -69,10 +69,10 @@ func TestSessionReconnectsAndStops(t *testing.T) {
 	s := NewSession(&recordBridge{})
 	rec := &statusRecorder{}
 	s.SetStatusListener(rec)
-	if msg := s.Start(Config{Host: "127.0.0.1", Port: 1, Name: "Android", DataDir: dir}); msg != "" {
+	if msg := s.Start("127.0.0.1", 1, "Android", dir); msg != "" {
 		t.Fatalf("start: %s", msg)
 	}
-	if msg := s.Start(Config{Host: "127.0.0.1", Port: 1, Name: "Android", DataDir: dir}); msg == "" {
+	if msg := s.Start("127.0.0.1", 1, "Android", dir); msg == "" {
 		t.Fatal("second start must fail")
 	}
 	waitFor(t, 5*time.Second, func() bool { return rec.last() == "reconnecting" })
