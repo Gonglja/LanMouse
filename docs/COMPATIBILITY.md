@@ -13,6 +13,9 @@
 | Clipboard marshalling | Implemented |
 | Clipboard chunking (512 KiB, 7-byte metadata) | Implemented |
 | Clipboard option size in KB | Implemented |
+| In-memory clipboard limit (default 100 MB, enforced) | Implemented |
+| Windows large Unicode clipboard text | Implemented |
+| Clipboard file transfer extension (`FCLP`/`FLMT`/`CFTR`/`DFTR`, streaming) | Implemented |
 | Query/info (QINF/DINF/CIAK) | Implemented |
 | Screen enter/leave (CINN/COUT) | Implemented |
 | Options (DSOP/CROP) and packed option IDs | Implemented |
@@ -51,7 +54,8 @@ and `clearSettings`.
 This project implements the interoperable networking, layout, settings, IPC,
 TLS and GUI surfaces in Go. It does not implement OS-specific
 accessibility/portal integrations, Windows service-account desktop switching,
-drag-and-drop file transfer, or platform key-layout providers. Native input injection and capture
+drag-and-drop file transfer (file clipboard paste is implemented as a
+lan-mouse extension), or platform key-layout providers. Native input injection and capture
 is complete for Windows. The Linux backend captures raw events through
 `xinput test-xi2` and injects/clips through `xdotool` + `xclip`/`wl-*`; the
 macOS backend uses Quartz via the system `python3` PyObjC bridge plus

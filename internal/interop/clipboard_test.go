@@ -1,6 +1,8 @@
 package interop
 
 import (
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -9,6 +11,7 @@ import (
 	"github.com/lan-mouse/lan-mouse/internal/config"
 	"github.com/lan-mouse/lan-mouse/internal/input"
 	"github.com/lan-mouse/lan-mouse/internal/logging"
+	"github.com/lan-mouse/lan-mouse/internal/secure"
 	"github.com/lan-mouse/lan-mouse/internal/server"
 	"github.com/lan-mouse/lan-mouse/serverconfig"
 )
@@ -18,10 +21,12 @@ import (
 // even when the text is identical. This catches echo loops between peers.
 type clipBackend struct {
 	*input.Noop
-	mu      sync.Mutex
-	text    string
-	sets    int
-	changed chan uint32
+	mu       sync.Mutex
+	text     string
+	files    []string
+	sets     int
+	fileSets int
+	changed  chan uint32
 }
 
 func newClipBackend() *clipBackend {
@@ -54,11 +59,48 @@ func (b *clipBackend) SetClipboard(format uint32, data []byte) error {
 
 func (b *clipBackend) ClipboardChanged() <-chan uint32 { return b.changed }
 
+func (b *clipBackend) ClipboardFiles() ([]string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.files) == 0 {
+		return nil, nil
+	}
+	out := make([]string, len(b.files))
+	copy(out, b.files)
+	return out, nil
+}
+
+func (b *clipBackend) SetClipboardFiles(paths []string) error {
+	b.mu.Lock()
+	b.files = append([]string(nil), paths...)
+	b.fileSets++
+	b.mu.Unlock()
+	select {
+	case b.changed <- input.FormatFiles:
+	default:
+	}
+	return nil
+}
+
 func (b *clipBackend) localCopy(text string) {
 	b.mu.Lock()
 	b.text = text
+	b.files = nil
 	b.mu.Unlock()
 	b.changed <- 0
+}
+
+func (b *clipBackend) localCopyFiles(paths []string) {
+	b.mu.Lock()
+	b.files = append([]string(nil), paths...)
+	b.mu.Unlock()
+	b.changed <- input.FormatFiles
+}
+
+func (b *clipBackend) snapshotFiles() ([]string, int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]string(nil), b.files...), b.fileSets
 }
 
 func (b *clipBackend) snapshot() (string, int) {
@@ -73,12 +115,13 @@ func newClipClient(t *testing.T, addr string, in *clipBackend, name string) *cli
 	settings.Set(config.KeyCoreComputerName, name)
 	settings.Set(config.KeyClientRemoteHost, addr)
 	cli := client.New(client.Options{
-		Settings:    settings,
-		Input:       in,
-		Log:         logging.New("error", ""),
-		ServerHosts: []string{addr},
-		Port:        1,
-		Name:        name,
+		Settings:          settings,
+		Input:             in,
+		Log:               logging.New("error", ""),
+		ServerHosts:       []string{addr},
+		Port:              1,
+		Name:              name,
+		ClipboardFilesDir: filepath.Join(t.TempDir(), "clipboard-files"),
 	})
 	go func() { _ = cli.Run() }()
 	deadline := time.Now().Add(3 * time.Second)
@@ -183,4 +226,189 @@ func TestClipboardBroadcastsBetweenClients(t *testing.T) {
 		s, _ := bInput.snapshot()
 		return s == "from-a"
 	})
+}
+
+func TestClipboardFileTransferBothDirectionsTCP(t *testing.T) {
+	srvInput := newClipBackend()
+	cliInput := newClipBackend()
+	settings := config.New()
+	settings.Set(config.KeyCoreComputerName, "srv")
+	cfg := serverconfig.New()
+	_ = cfg.AddComputer("cli")
+	srv := server.New(server.Options{
+		Config: cfg, Settings: settings, Input: srvInput, Log: logging.New("error", ""),
+		ProtocolName: "Barrier", Port: 0, ListenAddr: "127.0.0.1:0",
+		ClipboardEnabled: true, MaxClipboardKB: 100 * 1024, MaxClipboardFileKB: 100 * 1024,
+		ClipboardFilesDir: t.TempDir(),
+	})
+	if err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Stop()
+	cli := newClipClient(t, srv.Addr().String(), cliInput, "cli")
+	defer cli.Stop()
+	time.Sleep(200 * time.Millisecond)
+
+	src := t.TempDir()
+	big := make([]byte, 2*1024*1024+123)
+	for i := range big {
+		big[i] = byte(i % 251)
+	}
+	if err := os.WriteFile(filepath.Join(src, "big.bin"), big, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(src, "dir", "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "dir", "sub", "note.txt"), []byte("hello file clipboard"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Server -> client.
+	srvInput.localCopyFiles([]string{src})
+	waitFor(t, "server files on client", func() bool {
+		files, _ := cliInput.snapshotFiles()
+		return len(files) == 2
+	})
+	cliFiles, _ := cliInput.snapshotFiles()
+	got := map[string][]byte{}
+	for _, p := range cliFiles {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got[filepath.Base(p)] = data
+	}
+	if string(got["big.bin"]) != string(big) {
+		t.Fatalf("big.bin content mismatch: got %d bytes want %d", len(got["big.bin"]), len(big))
+	}
+	if string(got["note.txt"]) != "hello file clipboard" {
+		t.Fatalf("note.txt content = %q", got["note.txt"])
+	}
+
+	// Client -> server.
+	src2 := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src2, "from-client.txt"), []byte("client file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, beforeServerSets := srvInput.snapshotFiles()
+	cliInput.localCopyFiles([]string{src2})
+	waitFor(t, "client files on server", func() bool {
+		files, sets := srvInput.snapshotFiles()
+		return sets > beforeServerSets && len(files) == 1 && filepath.Base(files[0]) == "from-client.txt"
+	})
+	srvFiles, _ := srvInput.snapshotFiles()
+	data, err := os.ReadFile(srvFiles[0])
+	if err != nil || string(data) != "client file" {
+		t.Fatalf("server installed file = %q err=%v", data, err)
+	}
+
+	// No echo loop: file clipboard installs must stay stable.
+	_, clientSets := cliInput.snapshotFiles()
+	_, serverSets := srvInput.snapshotFiles()
+	time.Sleep(500 * time.Millisecond)
+	_, clientSets2 := cliInput.snapshotFiles()
+	_, serverSets2 := srvInput.snapshotFiles()
+	if clientSets != clientSets2 || serverSets != serverSets2 {
+		t.Fatalf("file clipboard echo loop: client %d->%d server %d->%d", clientSets, clientSets2, serverSets, serverSets2)
+	}
+}
+
+func TestClipboardFileTransferSkipsOversize(t *testing.T) {
+	srvInput := newClipBackend()
+	cliInput := newClipBackend()
+	settings := config.New()
+	settings.Set(config.KeyCoreComputerName, "srv")
+	cfg := serverconfig.New()
+	_ = cfg.AddComputer("cli")
+	srv := server.New(server.Options{
+		Config: cfg, Settings: settings, Input: srvInput, Log: logging.New("error", ""),
+		ProtocolName: "Barrier", Port: 0, ListenAddr: "127.0.0.1:0",
+		ClipboardEnabled: true, MaxClipboardKB: 100 * 1024, MaxClipboardFileKB: 1, // 1 KiB
+		ClipboardFilesDir: t.TempDir(),
+	})
+	if err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Stop()
+	cli := newClipClient(t, srv.Addr().String(), cliInput, "cli")
+	defer cli.Stop()
+	time.Sleep(200 * time.Millisecond)
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "too-big.bin"), make([]byte, 4096), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srvInput.localCopyFiles([]string{src})
+	time.Sleep(400 * time.Millisecond)
+	if files, _ := cliInput.snapshotFiles(); len(files) != 0 {
+		t.Fatalf("oversize files should be skipped, got %v", files)
+	}
+	if !cli.Connected() {
+		t.Fatal("client disconnected after oversize skip")
+	}
+}
+
+func TestClipboardFileTransferQUIC(t *testing.T) {
+	srvInput := newClipBackend()
+	cliInput := newClipBackend()
+	settings := config.New()
+	settings.Set(config.KeyCoreComputerName, "srv")
+	cfg := serverconfig.New()
+	_ = cfg.AddComputer("cli")
+	srvID, err := secure.LoadOrCreate(filepath.Join(t.TempDir(), "srv.pem"), 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srvTLS := secure.ApplyServer(secure.ServerConfig(srvID, false), secure.PeerPolicy{Check: false})
+	srv := server.New(server.Options{
+		Config: cfg, Settings: settings, Input: srvInput, Log: logging.New("error", ""),
+		ProtocolName: "Barrier", Port: 0, ListenAddr: "127.0.0.1:0",
+		TLSConfig: srvTLS, QUIC: true,
+		ClipboardEnabled: true, MaxClipboardKB: 100 * 1024, MaxClipboardFileKB: 100 * 1024,
+		ClipboardFilesDir: t.TempDir(),
+	})
+	if err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Stop()
+	cliID, err := secure.LoadOrCreate(filepath.Join(t.TempDir(), "cli.pem"), 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cliTLS := secure.ApplyClient(secure.ClientConfig(cliID, false), secure.PeerPolicy{Check: false})
+	cliSettings := config.New()
+	cliSettings.Set(config.KeyCoreComputerName, "cli")
+	cliSettings.Set(config.KeyClientRemoteHost, srv.Addr().String())
+	cli := client.New(client.Options{
+		Settings: cliSettings, Input: cliInput, Log: logging.New("error", ""),
+		ServerHosts: []string{srv.Addr().String()}, Port: 1, Name: "cli",
+		TLSConfig: cliTLS, QUIC: true,
+		ClipboardFilesDir: filepath.Join(t.TempDir(), "clipboard-files"),
+	})
+	go func() { _ = cli.Run() }()
+	defer cli.Stop()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && cli.Version() < 8 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if cli.Version() < 8 {
+		t.Fatal("QUIC client did not complete handshake")
+	}
+	time.Sleep(200 * time.Millisecond)
+
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "quic.txt"), []byte("over quic"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, before := cliInput.snapshotFiles()
+	srvInput.localCopyFiles([]string{src})
+	waitFor(t, "files over QUIC", func() bool {
+		files, sets := cliInput.snapshotFiles()
+		return sets > before && len(files) == 1
+	})
+	files, _ := cliInput.snapshotFiles()
+	data, err := os.ReadFile(files[0])
+	if err != nil || string(data) != "over quic" {
+		t.Fatalf("QUIC file content = %q err=%v", data, err)
+	}
 }

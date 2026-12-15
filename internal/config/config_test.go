@@ -57,6 +57,9 @@ func TestDefaults(t *testing.T) {
 	if v.GetDefaulted(KeyCorePort) != "24800" || v.GetDefaulted(KeyServerProtocol) != "barrier" || !v.BoolDefaulted(KeySecurityTLS) {
 		t.Fatal("bad defaults")
 	}
+	if v.GetDefaulted(KeyServerClipboardSize) != "100" || v.GetDefaulted(KeyServerClipboardFileLimit) != "100" {
+		t.Fatalf("clipboard defaults = %q/%q", v.GetDefaulted(KeyServerClipboardSize), v.GetDefaulted(KeyServerClipboardFileLimit))
+	}
 }
 
 func TestComputerName(t *testing.T) {

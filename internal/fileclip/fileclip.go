@@ -307,6 +307,10 @@ func (r *Receiver) limit() uint64 {
 	return r.Limit
 }
 
+// Close aborts any in-flight transfer and removes its partial files. Completed
+// clipboard files are kept so the user can still paste them.
+func (r *Receiver) Close() { r.cleanupActive() }
+
 // Files returns the absolute paths installed by the last completed transfer.
 func (r *Receiver) Files() []string {
 	if len(r.files) == 0 {
@@ -437,7 +441,7 @@ func (r *Receiver) handleStart(msg *protocol.DFTRMessage) Event {
 	r.cleanupActive()
 	r.cleanupCompleted()
 	if r.BaseDir == "" {
-		r.BaseDir = filepath.Join(os.TempDir(), "lan-mouse-clipboard-files")
+		r.BaseDir = filepath.Join(os.TempDir(), fmt.Sprintf("lan-mouse-clipboard-files-%d", os.Getpid()))
 	}
 	if err := os.MkdirAll(r.BaseDir, 0o755); err != nil {
 		return Event{Cancel: true, TransferID: id, Err: err}

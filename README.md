@@ -15,6 +15,9 @@ Lan Mouse 依据公开的协议报文格式和互操作测试实现该协议，�
   键鼠/滚轮转发、剪贴板所有权与广播、多客户端跟踪、协议选项负载。
 - 从属/客户端模式：自动连接与重试、多主机故障切换、TLS 对端认证、输入合成、
   相对/绝对鼠标移动、滚轮缩放/反转、剪贴板收发、服务端布局同步。
+- 大容量剪贴板支持：文本/HTML/位图默认上限 **100 MB**（强制生效），
+  以及 lan-mouse 对端之间的流式剪贴板文件粘贴（在一台电脑复制文件、在另一台
+  粘贴），上限可配置（默认 100 MB，最大 16 GB），基于磁盘、内存占用恒定。
 - 可选的 QUIC（UDP）传输，与 TCP 共用同一端口，由 `core/quic` 控制
   （默认 `true`），支持 TLS 1.3 对端指纹校验，客户端自动 QUIC→TCP 回退。
 - YAML 设置（`settings.yaml`）：便携模式解析、状态文件（`state.yaml`）、
@@ -95,7 +98,7 @@ Windows PowerShell 也可用 `build.ps1`（支持 `-GOOS` / `-GOARCH`）：
 
 协议、服务端/客户端核心、配置、IPC、TLS 与界面均为跨平台实现。
 
-- **Windows：** 原生 Win32 键鼠注入、底层输入钩子、Unicode 剪贴板、DPI 无关的绝对光标定位。
+- **Windows：** 原生 Win32 键鼠注入、底层输入钩子、大容量 Unicode 剪贴板与 `CF_HDROP` 文件剪贴板、DPI 无关的绝对光标定位。
 - **Linux (X11)：** 通过 xdotool 进行输入合成，通过 xclip 集成剪贴板。
 - **Linux (Wayland)：** 支持 wl-paste/wl-copy 剪贴板。
 - **macOS：** 原生光标移动与 pbcopy/pbpaste 剪贴板支持。

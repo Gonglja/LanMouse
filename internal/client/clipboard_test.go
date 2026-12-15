@@ -155,3 +155,37 @@ func TestClipboardLeaveDoesNotResendStaleData(t *testing.T) {
 		}
 	}
 }
+
+func TestOversizeClipboardDoesNotDisconnect(t *testing.T) {
+	serverConn, clientConn := net.Pipe()
+	defer serverConn.Close()
+	defer clientConn.Close()
+	mock := newClipMock()
+	c := New(Options{Settings: config.New(), Input: mock, Log: logging.New("error", "")})
+	go func() { _ = c.serve(clientConn) }()
+	defer c.Stop()
+	if err := protocol.WritePacket(serverConn, protocol.Hello("Barrier", 1, 8)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := expectPacket(t, serverConn, 2*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	_ = protocol.WritePacket(serverConn, protocol.Simple(protocol.MsgCResetOptions))
+	_ = protocol.WritePacket(serverConn, protocol.SetOptions([]uint32{
+		protocol.OptionClipboardSharing, 1,
+		protocol.OptionClipboardSharingSize, 1, // 1 KiB limit
+	}))
+	// Declare a payload above the negotiated limit.
+	_ = protocol.WritePacket(serverConn, protocol.ClipboardChunkMessage(0, 1, protocol.ChunkDataStart, []byte("2048")))
+	_ = protocol.WritePacket(serverConn, protocol.ClipboardChunkMessage(0, 1, protocol.ChunkData, []byte("ignored")))
+	_ = protocol.WritePacket(serverConn, protocol.ClipboardChunkMessage(0, 1, protocol.ChunkDataEnd, nil))
+	// Connection must remain usable: CALV is echoed back.
+	_ = protocol.WritePacket(serverConn, protocol.Simple(protocol.MsgCKeepAlive))
+	p, err := expectPacket(t, serverConn, 2*time.Second)
+	if err != nil || protocol.Code(p) != protocol.MsgCKeepAlive {
+		t.Fatalf("keepalive echo after oversize clipboard: %q err=%v", protocol.Code(p), err)
+	}
+	if mock.get() != "" {
+		t.Fatalf("oversize clipboard was applied: %q", mock.get())
+	}
+}

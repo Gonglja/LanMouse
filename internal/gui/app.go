@@ -70,48 +70,49 @@ type App struct {
 	snap   snapshot
 
 	// Native UI state (created on the main goroutine and owned by the UI).
-	lang            *ui.Signal[string]
-	langRev         *ui.Signal[int]
-	page            *ui.Signal[string]
-	role            *ui.Signal[string]
-	mode            *ui.Signal[string]
-	computerName    *ui.Signal[string]
-	interfaceAddr   *ui.Signal[string]
-	port            *ui.Signal[string]
-	remoteHost      *ui.Signal[string]
-	retryInterval   *ui.Signal[string]
-	heartbeat       *ui.Signal[string]
-	protocolName    *ui.Signal[string]
-	logLevel        *ui.Signal[string]
-	certPath        *ui.Signal[string]
-	keySize         *ui.Signal[string]
-	clipboardSize   *ui.Signal[string]
-	switchDelay     *ui.Signal[string]
-	doubleTap       *ui.Signal[string]
-	xScale          *ui.Signal[string]
-	yScale          *ui.Signal[string]
-	gridWidth       *ui.Signal[string]
-	gridHeight      *ui.Signal[string]
-	enterCommand    *ui.Signal[string]
-	exitCommand     *ui.Signal[string]
-	tlsEnabled      *ui.Signal[bool]
-	quicEnabled     *ui.Signal[bool]
-	checkPeers      *ui.Signal[bool]
-	clipboardOn     *ui.Signal[bool]
-	relativeMoves   *ui.Signal[bool]
-	enableDelay     *ui.Signal[bool]
-	enableDoubleTap *ui.Signal[bool]
-	defaultLock     *ui.Signal[bool]
-	disableLock     *ui.Signal[bool]
-	enableEnter     *ui.Signal[bool]
-	enableExit      *ui.Signal[bool]
-	languageSync    *ui.Signal[bool]
-	invertX         *ui.Signal[bool]
-	invertY         *ui.Signal[bool]
-	preventSleep    *ui.Signal[bool]
-	autoStart       *ui.Signal[bool]
-	heartbeatOn     *ui.Signal[bool]
-	win32Foreground *ui.Signal[bool]
+	lang               *ui.Signal[string]
+	langRev            *ui.Signal[int]
+	page               *ui.Signal[string]
+	role               *ui.Signal[string]
+	mode               *ui.Signal[string]
+	computerName       *ui.Signal[string]
+	interfaceAddr      *ui.Signal[string]
+	port               *ui.Signal[string]
+	remoteHost         *ui.Signal[string]
+	retryInterval      *ui.Signal[string]
+	heartbeat          *ui.Signal[string]
+	protocolName       *ui.Signal[string]
+	logLevel           *ui.Signal[string]
+	certPath           *ui.Signal[string]
+	keySize            *ui.Signal[string]
+	clipboardSize      *ui.Signal[string]
+	clipboardFileLimit *ui.Signal[string]
+	switchDelay        *ui.Signal[string]
+	doubleTap          *ui.Signal[string]
+	xScale             *ui.Signal[string]
+	yScale             *ui.Signal[string]
+	gridWidth          *ui.Signal[string]
+	gridHeight         *ui.Signal[string]
+	enterCommand       *ui.Signal[string]
+	exitCommand        *ui.Signal[string]
+	tlsEnabled         *ui.Signal[bool]
+	quicEnabled        *ui.Signal[bool]
+	checkPeers         *ui.Signal[bool]
+	clipboardOn        *ui.Signal[bool]
+	relativeMoves      *ui.Signal[bool]
+	enableDelay        *ui.Signal[bool]
+	enableDoubleTap    *ui.Signal[bool]
+	defaultLock        *ui.Signal[bool]
+	disableLock        *ui.Signal[bool]
+	enableEnter        *ui.Signal[bool]
+	enableExit         *ui.Signal[bool]
+	languageSync       *ui.Signal[bool]
+	invertX            *ui.Signal[bool]
+	invertY            *ui.Signal[bool]
+	preventSleep       *ui.Signal[bool]
+	autoStart          *ui.Signal[bool]
+	heartbeatOn        *ui.Signal[bool]
+	win32Foreground    *ui.Signal[bool]
 
 	status           *ui.Signal[string]
 	statusDetail     *ui.Signal[string]
@@ -201,7 +202,8 @@ func (a *App) initSignals() {
 	a.logLevel = ui.NewSignal("info")
 	a.certPath = ui.NewSignal("")
 	a.keySize = ui.NewSignal("2048")
-	a.clipboardSize = ui.NewSignal("3")
+	a.clipboardSize = ui.NewSignal("100")
+	a.clipboardFileLimit = ui.NewSignal("100")
 	a.switchDelay = ui.NewSignal("250")
 	a.doubleTap = ui.NewSignal("250")
 	a.xScale = ui.NewSignal("1")
@@ -319,6 +321,7 @@ func (a *App) loadSignals() {
 	a.certPath.Set(cp)
 	a.keySize.Set(v.GetDefaulted(config.KeySecurityKeySize))
 	a.clipboardSize.Set(v.GetDefaulted(config.KeyServerClipboardSize))
+	a.clipboardFileLimit.Set(v.GetDefaulted(config.KeyServerClipboardFileLimit))
 	a.switchDelay.Set(v.GetDefaulted(config.KeyServerSwitchDelay))
 	a.doubleTap.Set(v.GetDefaulted(config.KeyServerSwitchDoubleTap))
 	a.xScale.Set(strconv.FormatFloat(v.FloatDefaulted(config.KeyClientXScrollScale), 'f', -1, 64))
@@ -450,7 +453,11 @@ func (a *App) applySettingsFromSignals() error {
 	if err != nil {
 		return err
 	}
-	cs, err := parseIntField(tr("Clipboard size"), a.clipboardSize.Peek(), 1, 1024)
+	cs, err := parseIntField(tr("Clipboard size"), a.clipboardSize.Peek(), 1, 100)
+	if err != nil {
+		return err
+	}
+	cfl, err := parseIntField(tr("File clipboard limit"), a.clipboardFileLimit.Peek(), 1, 16384)
 	if err != nil {
 		return err
 	}
@@ -495,6 +502,7 @@ func (a *App) applySettingsFromSignals() error {
 	v.Set(config.KeySecurityCertificate, strings.TrimSpace(a.certPath.Peek()))
 	v.Set(config.KeySecurityKeySize, strconv.Itoa(ks))
 	v.Set(config.KeyServerClipboardSize, strconv.Itoa(cs))
+	v.Set(config.KeyServerClipboardFileLimit, strconv.Itoa(cfl))
 	v.Set(config.KeyServerSwitchDelay, strconv.Itoa(sd))
 	v.Set(config.KeyServerSwitchDoubleTap, strconv.Itoa(dt))
 	v.Set(config.KeyServerGridWidth, strconv.Itoa(gw))

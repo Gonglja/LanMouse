@@ -460,7 +460,10 @@ func (a *App) settingsView() {
 					}).Label(tr("Protocol"))
 				})
 				ui.Field(tr("Clipboard limit (MB)"), func() {
-					ui.TextInput(a.clipboardSize).Placeholder("3").Label(tr("Clipboard limit MB")).Style(s.Width(160))
+					ui.TextInput(a.clipboardSize).Placeholder("100").Label(tr("Clipboard limit MB")).Style(s.Width(160))
+				})
+				ui.Field(tr("File clipboard limit (MB)"), func() {
+					ui.TextInput(a.clipboardFileLimit).Placeholder("100").Label(tr("File clipboard limit MB")).Style(s.Width(160))
 				})
 				ui.Field(tr("Switch delay (ms)"), func() {
 					ui.TextInput(a.switchDelay).Placeholder("250").Label(tr("Switch delay ms")).Style(s.Width(160))
