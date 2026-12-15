@@ -112,15 +112,9 @@ func (l *tcpListener) Accept() (net.Conn, error) {
 	if l.tlsCfg == nil {
 		return raw, nil
 	}
-	var rejected atomic.Bool
-	tc := tls.Server(raw, markPeerRejected(l.tlsCfg, &rejected))
-	_ = raw.SetDeadline(time.Now().Add(10 * time.Second))
-	if err := tc.Handshake(); err != nil {
-		_ = raw.Close()
-		return nil, fmt.Errorf("tls handshake failed: %w", wrapRejected(err, &rejected))
-	}
-	_ = raw.SetDeadline(time.Time{})
-	return tc, nil
+	// Handshake runs lazily on the first read/write inside the per-connection
+	// goroutine, so a slow or stalled peer cannot block the accept loop.
+	return tls.Server(raw, l.tlsCfg), nil
 }
 
 func (l *tcpListener) Addr() net.Addr { return l.ln.Addr() }

@@ -3,6 +3,7 @@ package client
 import (
 	"crypto/tls"
 	"errors"
+	"net"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -88,7 +89,11 @@ func TestDialHostFallsBackToTCP(t *testing.T) {
 		for {
 			conn, err := ln.Accept()
 			if err != nil { return }
-			_ = conn.Close()
+			go func(c net.Conn) {
+				defer c.Close()
+				buf := make([]byte, 1)
+				_, _ = c.Read(buf)
+			}(conn)
 		}
 	}()
 	c := New(Options{Name: "client", QUIC: true, TLSConfig: clientTestTLS(t, false, nil)})
