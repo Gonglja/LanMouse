@@ -1,7 +1,9 @@
 package mobile
 
 import (
+	"math"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -26,10 +28,50 @@ type Session struct {
 	running  bool
 	stopCh   chan struct{}
 	done     chan struct{}
+	quic     bool
+	scrollX  float64
+	scrollY  float64
+	invertX  bool
+	invertY  bool
 }
 
 func NewSession(bridge Bridge) *Session {
-	return &Session{bridge: bridge, backend: newAndroidBackend(bridge), state: "stopped"}
+	return &Session{
+		bridge: bridge, backend: newAndroidBackend(bridge), state: "stopped",
+		quic: true, scrollX: 1, scrollY: 1,
+	}
+}
+
+// SetOptions configures protocol options for the next Start call.
+func (s *Session) SetOptions(quic bool, scrollX, scrollY float64, invertX, invertY bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.quic = quic
+	s.scrollX = clampScrollScale(scrollX)
+	s.scrollY = clampScrollScale(scrollY)
+	s.invertX = invertX
+	s.invertY = invertY
+}
+
+func clampScrollScale(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 1
+	}
+	if v < 0.1 {
+		return 0.1
+	}
+	if v > 10 {
+		return 10
+	}
+	return v
+}
+
+func applyClientSettings(settings *config.Values, quic bool, scrollX, scrollY float64, invertX, invertY bool) {
+	settings.Set(config.KeyCoreQuic, strconv.FormatBool(quic))
+	settings.Set(config.KeyClientXScrollScale, strconv.FormatFloat(scrollX, 'f', -1, 64))
+	settings.Set(config.KeyClientYScrollScale, strconv.FormatFloat(scrollY, 'f', -1, 64))
+	settings.Set(config.KeyClientInvertXScroll, strconv.FormatBool(invertX))
+	settings.Set(config.KeyClientInvertYScroll, strconv.FormatBool(invertY))
 }
 
 func (s *Session) SetStatusListener(l StatusListener) {
@@ -76,6 +118,9 @@ func (s *Session) Start(host string, port int, name, dataDir string) string {
 	}
 	s.running = true
 	s.host = host
+	quic := s.quic
+	scrollX, scrollY := s.scrollX, s.scrollY
+	invertX, invertY := s.invertX, s.invertY
 	s.mu.Unlock()
 
 	fail := func(err error) string {
@@ -102,7 +147,7 @@ func (s *Session) Start(host string, port int, name, dataDir string) string {
 	settings.Set(config.KeySecurityTLS, "true")
 	settings.Set(config.KeySecurityCheckPeers, "true")
 	settings.Set(config.KeyServerEnableClipboard, "true")
-	settings.Set(config.KeyCoreQuic, "true")
+	applyClientSettings(settings, quic, scrollX, scrollY, invertX, invertY)
 
 	stopCh := make(chan struct{})
 	done := make(chan struct{})
@@ -117,7 +162,7 @@ func (s *Session) Start(host string, port int, name, dataDir string) string {
 	cl := client.New(client.Options{
 		Settings: settings, Input: s.backend, Log: log,
 		ServerHosts: []string{host}, Port: port, TLSConfig: tlsCfg,
-		QUIC: true, Name: name,
+		QUIC: quic, Name: name,
 		ReconnectMin: time.Second, ReconnectMax: 10 * time.Second,
 		OnError: func(err error) { s.onClientError(host, err) },
 	})
