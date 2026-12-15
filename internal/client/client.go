@@ -34,6 +34,8 @@ type Options struct {
 	ReconnectMax         time.Duration
 	ClipboardFileLimitKB int
 	ClipboardFilesDir    string
+	// OnError optionally reports each failed connection attempt.
+	OnError func(error)
 }
 
 // Client is a secondary client on the wire protocol.
@@ -134,6 +136,9 @@ func (c *Client) Run() error {
 		err := c.connectOnce()
 		if err != nil {
 			c.log.Warn("connection failed", "error", err)
+			if c.opts.OnError != nil {
+				c.opts.OnError(err)
+			}
 		}
 		select {
 		case <-c.stop:
