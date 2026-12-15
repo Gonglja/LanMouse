@@ -18,4 +18,20 @@
     <string name="accessibility_disabled">未开启，点此去开启</string>
     <string name="accessibility_required">请先开启无障碍服务</string>
     <string name="status_detail_format">状态：%1$s</string>
+    <string name="settings_title">设置</string>
+    <string name="action_done">完成</string>
+    <string name="section_connection">连接</string>
+    <string name="section_transport_input">传输与输入</string>
+    <string name="section_security_about">安全与关于</string>
+    <string name="label_quic">QUIC (UDP)</string>
+    <string name="label_clipboard_sync">剪贴板同步</string>
+    <string name="label_invert_vertical">反转垂直滚轮</string>
+    <string name="label_invert_horizontal">反转水平滚轮</string>
+    <string name="label_scroll_vertical_scale">垂直滚轮缩放</string>
+    <string name="label_scroll_horizontal_scale">水平滚轮缩放</string>
+    <string name="scroll_scale_error">请输入 0.1–10 的数字</string>
+    <string name="reset_trust_confirm">将清除当前主机的 TLS 指纹信任、断开连接并需要重新配对。确定继续？</string>
+    <string name="label_version">版本</string>
+    <string name="version_format">版本 %1$s</string>
+    <string name="settings_hint">连接与输入设置将在下次连接时生效</string>
 </resources>

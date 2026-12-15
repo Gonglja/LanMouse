@@ -19,5 +19,9 @@
     <color name="state_ok_end">#075E42</color>
     <color name="state_danger_start">#B91C1C</color>
     <color name="state_danger_end">#991B1B</color>
+    <color name="switch_off">#5B6E66</color>
+    <color name="switch_track_off">#33423C</color>
+    <color name="switch_track_on">#6634D399</color>
+    <color name="sheet_handle">#338EA39B</color>
     <color name="status_bar">#0D1512</color>
 </resources>

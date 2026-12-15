@@ -32,5 +32,9 @@
     <color name="button_connect_text">#13201C</color>
     <color name="button_disconnect_stroke">#CCFFFFFF</color>
     <color name="button_disconnect_text">#FFFFFF</color>
+    <color name="switch_off">#B8C4BF</color>
+    <color name="switch_track_off">#D6DFDB</color>
+    <color name="switch_track_on">#660E9F6E</color>
+    <color name="sheet_handle">#336B7A74</color>
     <color name="status_bar">#F3F5F4</color>
 </resources>
