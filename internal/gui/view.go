@@ -420,7 +420,7 @@ func (a *App) hotkeysView() {
 				})
 			})
 			ui.Field(tr("Action type"), func() {
-				ui.Select(a.hotkeyActionKind, hotkeyActionKindList()).Label(tr("Action type"))
+				ui.SelectNamed(a.hotkeyActionKind, hotkeyActionKindList(), hotkeyActionKindName).Label(tr("Action type"))
 			})
 			ui.Field(tr("Action parameter"), func() {
 				ui.TextInput(a.hotkeyActionParam).Placeholder(tr("computer, direction, key, command or text")).Label(tr("Action parameter"))
@@ -477,6 +477,46 @@ func (a *App) hotkeysView() {
 			})
 		})
 	})
+}
+
+func hotkeyActionKindName(kind string) string {
+	switch kind {
+	case "switchToScreen":
+		return tr("Action: switch to a computer")
+	case "switchInDirection":
+		return tr("Action: switch in a direction")
+	case "switchToNextScreen":
+		return tr("Action: switch to next computer")
+	case "switchToPreviousScreen":
+		return tr("Action: switch to previous computer")
+	case "lockCursorToScreen":
+		return tr("Action: lock cursor to this computer")
+	case "toggleCursor":
+		return tr("Action: toggle cursor lock")
+	case "toggleEnabled":
+		return tr("Action: pause/resume all hotkeys")
+	case "keystroke":
+		return tr("Action: send full keystroke")
+	case "keydown":
+		return tr("Action: hold key down")
+	case "keyup":
+		return tr("Action: release key")
+	case "mousebutton":
+		return tr("Action: click mouse button")
+	case "mousedown":
+		return tr("Action: press mouse button")
+	case "mouseup":
+		return tr("Action: release mouse button")
+	case "launch":
+		return tr("Action: run a command")
+	case "notify":
+		return tr("Action: show a notification")
+	case "clipboardClear":
+		return tr("Action: clear local clipboard")
+	case "restartServer":
+		return tr("Action: restart the server")
+	}
+	return kind
 }
 
 func hotkeyActionKindList() []string {
