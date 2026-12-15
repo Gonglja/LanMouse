@@ -133,7 +133,9 @@ type App struct {
 	serverConfig     *ui.Signal[string]
 	hotkeyRows        *ui.Signal[[]hotkeyRow]
 	hotkeyEditing     *ui.Signal[int]
-	hotkeyCondition   *ui.Signal[string]
+	hotkeyCondition    *ui.Signal[string]
+	hotkeyTriggerKind  *ui.Signal[string]
+	hotkeyMouseButton  *ui.Signal[string]
 	hotkeyRecorder    *ui.Signal[ui.KeyShortcut]
 	hotkeyActions     *ui.Signal[string]
 	hotkeyActionKind  *ui.Signal[string]
@@ -269,6 +271,8 @@ func (a *App) initSignals() {
 	a.hotkeyRows = ui.NewSignalFunc([]hotkeyRow(nil), nil)
 	a.hotkeyEditing = ui.NewSignal(-1)
 	a.hotkeyCondition = ui.NewSignal("keystroke(Control+Alt+F9)")
+	a.hotkeyTriggerKind = ui.NewSignal("keyboard")
+	a.hotkeyMouseButton = ui.NewSignal("middle")
 	a.hotkeyRecorder = ui.NewSignal(ui.KeyShortcut{})
 	a.hotkeyActions = ui.NewSignal("toggleCursor()")
 	a.hotkeyActionKind = ui.NewSignal("switchToScreen")

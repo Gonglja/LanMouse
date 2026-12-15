@@ -290,6 +290,8 @@ func (a *App) applyHotkeyRows(rows []hotkeyRow) error {
 func (a *App) resetHotkeyForm() {
 	a.hotkeyEditing.Set(-1)
 	a.hotkeyCondition.Set("keystroke(Control+Alt+F9)")
+	a.hotkeyTriggerKind.Set("keyboard")
+	a.hotkeyMouseButton.Set("middle")
 	a.hotkeyRecorder.Set(ui.KeyShortcut{})
 	a.hotkeyActions.Set("toggleCursor()")
 	a.hotkeyActionKind.Set("switchToScreen")
@@ -300,6 +302,9 @@ func (a *App) resetHotkeyForm() {
 
 func (a *App) submitHotkey() {
 	cond := strings.TrimSpace(a.hotkeyCondition.Peek())
+	if a.hotkeyTriggerKind.Peek() == "mouse" {
+		cond = "mousebutton(" + a.hotkeyMouseButton.Peek() + ")"
+	}
 	actions := strings.TrimSpace(a.hotkeyActions.Peek())
 	release := strings.TrimSpace(a.hotkeyRelease.Peek())
 	if cond == "" || actions == "" {
@@ -369,11 +374,30 @@ func (a *App) editHotkey(index int) {
 	}
 	a.hotkeyEditing.Set(index)
 	a.hotkeyCondition.Set(h.Condition)
+	a.hotkeyTriggerKind.Set("keyboard")
+	if r, err := hotkey.Compile(h); err == nil && r.Condition.Kind == hotkey.CondMouseButton {
+		a.hotkeyTriggerKind.Set("mouse")
+		a.hotkeyMouseButton.Set(mouseButtonName(r.Condition.Button))
+	}
+	a.hotkeyRecorder.Set(ui.KeyShortcut{})
 	acts := strings.Join(h.Actions, ", ")
 	a.hotkeyActions.Set(acts)
 	a.hotkeyRelease.Set(strings.Join(h.Release, ", "))
 	a.hotkeyRuleEnabled.Set(row.Enabled)
 	a.notice.Set(tr("Editing hotkey rule."))
+}
+
+// mouseButtonName maps a protocol mouse button number to its rule spelling.
+func mouseButtonName(button uint8) string {
+	switch button {
+	case 1:
+		return "left"
+	case 2:
+		return "middle"
+	case 3:
+		return "right"
+	}
+	return fmt.Sprint(button)
 }
 
 func (a *App) hotkeyIndexByLine(line string) int {

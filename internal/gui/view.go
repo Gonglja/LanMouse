@@ -398,25 +398,41 @@ func (a *App) hotkeysView() {
 			ui.Field(tr("Hotkey condition"), func() {
 				ui.TextInput(a.hotkeyCondition).Placeholder("keystroke(Control+Alt+F9)").Label(tr("Hotkey condition"))
 			})
-			ui.Field(tr("Record shortcut"), func() {
-				ui.ShortcutRecorder(a.hotkeyRecorder).Label(tr("Record shortcut")).Validate(func(k ui.KeyShortcut) error {
-					if k.IsZero() {
-						return nil
+			ui.Field(tr("Trigger method"), func() {
+				ui.SelectNamed(a.hotkeyTriggerKind, []string{"keyboard", "mouse"}, hotkeyTriggerKindName).Label(tr("Trigger method")).OnChange(func() {
+					if a.hotkeyTriggerKind.Peek() == "mouse" {
+						a.hotkeyCondition.Set("mousebutton(" + a.hotkeyMouseButton.Peek() + ")")
+						return
 					}
-					combo := comboFromShortcut(k)
-					if _, _, err := hotkey.CompileLine("keystroke(" + combo + ")=notify(x)"); err != nil {
-						return err
+					if ks := a.hotkeyRecorder.Peek(); !ks.IsZero() {
+						a.hotkeyCondition.Set("keystroke(" + comboFromShortcut(ks) + ")")
+					} else {
+						a.hotkeyCondition.Set("keystroke(Control+Alt+F9)")
 					}
-					a.hotkeyCondition.Set("keystroke(" + combo + ")")
-					return nil
 				})
 			})
-			ui.Field(tr("Mouse trigger"), func() {
-				ui.Row().Style(rowStyle).Children(func() {
-					for _, btn := range []string{"left", "middle", "right"} {
-						label := btn
-						secondaryAction(label, nil, func() { a.hotkeyCondition.Set("mousebutton(" + label + ")") })
-					}
+			ui.Show(func() bool { return a.hotkeyTriggerKind.Get() == "keyboard" }, func() {
+				ui.Field(tr("Record shortcut"), func() {
+					ui.ShortcutRecorder(a.hotkeyRecorder).Label(tr("Record shortcut")).Validate(func(k ui.KeyShortcut) error {
+						if k.IsZero() {
+							return nil
+						}
+						combo := comboFromShortcut(k)
+						if _, _, err := hotkey.CompileLine("keystroke(" + combo + ")=notify(x)"); err != nil {
+							return err
+						}
+						a.hotkeyTriggerKind.Set("keyboard")
+						a.hotkeyCondition.Set("keystroke(" + combo + ")")
+						return nil
+					})
+				})
+			}, func() {
+				ui.Field(tr("Mouse button"), func() {
+					ui.SelectNamed(a.hotkeyMouseButton, []string{"left", "middle", "right"}, hotkeyMouseButtonName).Label(tr("Mouse button")).OnChange(func() {
+						if a.hotkeyTriggerKind.Peek() == "mouse" {
+							a.hotkeyCondition.Set("mousebutton(" + a.hotkeyMouseButton.Peek() + ")")
+						}
+					})
 				})
 			})
 			ui.Field(tr("Action type"), func() {
@@ -477,6 +493,28 @@ func (a *App) hotkeysView() {
 			})
 		})
 	})
+}
+
+func hotkeyTriggerKindName(kind string) string {
+	switch kind {
+	case "keyboard":
+		return tr("Keyboard shortcut trigger")
+	case "mouse":
+		return tr("Mouse button trigger")
+	}
+	return kind
+}
+
+func hotkeyMouseButtonName(button string) string {
+	switch button {
+	case "left":
+		return tr("Left button")
+	case "middle":
+		return tr("Middle button")
+	case "right":
+		return tr("Right button")
+	}
+	return button
 }
 
 func hotkeyActionKindName(kind string) string {
