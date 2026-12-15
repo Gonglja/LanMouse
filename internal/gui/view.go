@@ -11,33 +11,37 @@ import (
 )
 
 var (
-	rootStyle     = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Direction(s.Horizontal))
-	sidebarStyle  = s.Of(s.Width(168), s.Height(s.Fill), s.Padding(10), s.Gap(10), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
-	mainStyle     = s.Of(s.Grow(1), s.Height(s.Fill), s.Direction(s.Vertical), s.Background(s.Palette.Background))
-	topBarStyle   = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Padding(10, 16), s.Gap(10), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
-	scrollStyle   = s.Of(s.Width(s.Fill), s.Grow(1), s.Padding(16))
-	contentStyle  = s.Of(s.Width(s.Fill), s.Gap(14))
-	cardStyle     = s.Of(s.Width(s.Fill), s.Padding(16), s.Gap(10), s.Radius(10), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
-	rowStyle      = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center))
-	rowWrapStyle  = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Wrap(true))
-	stepBtnStyle  = s.Of(s.Width(32), s.Padding(0), s.Justify(s.Center))
-	titleStyle    = s.Of(s.FontSize(22), s.FontWeight(s.Bold))
-	headingStyle  = s.Of(s.FontSize(16), s.FontWeight(s.Bold))
-	mutedStyle    = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-	smallStyle    = s.Of(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
-	sectionStyle  = s.Of(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted))
-	statusPill    = s.Of(s.Direction(s.Horizontal), s.Gap(7), s.Align(s.Center), s.Padding(7, 12), s.Radius(999), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
-	gridCellStyle = s.Of(s.Grow(1), s.Padding(10), s.Gap(6), s.Radius(8), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
-	dragCardStyle = s.Of(s.Width(s.Fill), s.Padding(10), s.Gap(4), s.Radius(8), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Cursor(s.CursorGrab))
-	monoStyle     = s.Of(s.Font("monospace"), s.FontSize(12))
+	softAccentBg   = s.LightDark(s.Hex("#E4F5EE"), s.Hex("#12362A"))
+	softAccentInk  = s.LightDark(s.Hex("#0B7A55"), s.Hex("#34D399"))
+	softAccentRim  = s.LightDark(s.Hex("#BCE8D6"), s.Hex("#1E4D3A"))
+	cardShadow     = s.LightDark(s.RGBA(19, 32, 28, 0.07), s.RGBA(0, 0, 0, 0.35))
+	rootStyle      = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Direction(s.Horizontal))
+	sidebarStyle   = s.Of(s.Width(176), s.Height(s.Fill), s.Padding(12), s.Gap(8), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+	mainStyle      = s.Of(s.Grow(1), s.Height(s.Fill), s.Direction(s.Vertical), s.Background(s.Palette.Background))
+	topBarStyle    = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Padding(12, 18), s.Gap(10), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+	scrollStyle    = s.Of(s.Width(s.Fill), s.Grow(1), s.Padding(18))
+	contentStyle   = s.Of(s.Width(s.Fill), s.Gap(16))
+	cardStyle      = s.Of(s.Width(s.Fill), s.Padding(16), s.Gap(12), s.Radius(16), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Shadow(s.BoxShadow{Y: 2, Blur: 10, Color: cardShadow}))
+	rowStyle       = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center))
+	rowWrapStyle   = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Wrap(true))
+	stepBtnStyle   = s.Of(s.Width(32), s.Padding(0), s.Justify(s.Center))
+	titleStyle     = s.Of(s.FontSize(20), s.FontWeight(s.Bold))
+	headingStyle   = s.Of(s.FontSize(15), s.FontWeight(s.Bold))
+	mutedStyle     = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+	smallStyle     = s.Of(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+	sectionStyle   = s.Of(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted))
+	statusPillBase = s.Of(s.Direction(s.Horizontal), s.Gap(7), s.Align(s.Center), s.Padding(7, 12), s.Radius(999), s.BorderWidth(1))
+	gridCellStyle  = s.Of(s.Grow(1), s.Padding(10), s.Gap(6), s.Radius(12), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+	dragCardStyle  = s.Of(s.Width(s.Fill), s.Padding(10), s.Gap(4), s.Radius(12), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Cursor(s.CursorGrab))
+	monoStyle      = s.Of(s.Font("monospace"), s.FontSize(12))
 
 	// The role switch is a segmented control: a recessed track holding two
 	// equal segments that share its width, so neither can spill past the
 	// frame.
-	roleSwitchStyle = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(2), s.Padding(2), s.Radius(9), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
-	roleTabStyle    = s.Of(s.Width(0), s.Grow(1), s.NoShrink(false), s.MaxLines(1), s.Padding(5, 6), s.Radius(7), s.BorderWidth(0), s.Justify(s.Center), s.FontSize(12))
+	roleSwitchStyle = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(2), s.Padding(2), s.Radius(10), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Shadow(s.BoxShadow{Y: 1, Blur: 4, Color: cardShadow}))
+	roleTabStyle    = s.Of(s.Width(0), s.Grow(1), s.NoShrink(false), s.MaxLines(1), s.Padding(5, 6), s.Radius(8), s.BorderWidth(0), s.Justify(s.Center), s.FontSize(12))
 	roleTabActive   = s.Of(roleTabStyle, s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText), s.FontWeight(s.Semibold), s.Hover(s.Background(s.Palette.AccentHover)), s.Pressed(s.Background(s.Palette.AccentPressed)))
-	roleTabIdle     = s.Of(roleTabStyle, s.Background(s.Palette.Background), s.TextColor(s.Palette.TextMuted), s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)), s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Text)))
+	roleTabIdle     = s.Of(roleTabStyle, s.Background(s.Palette.Surface), s.TextColor(s.Palette.TextMuted), s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)), s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Text)))
 )
 
 // primaryAction, secondaryAction and dangerAction keep buttons consistent:
@@ -105,6 +109,7 @@ func (a *App) pageTitle(p string) string {
 }
 
 func (a *App) view() {
+	ui.Current().SetThemes(androidLightTheme(), androidDarkTheme())
 	_ = a.langRev.Get()
 	// The window body runs once; reactive Show rebuilds the workspace when
 	// the top-left role tab changes.
@@ -223,14 +228,24 @@ func (a *App) topBar() {
 			ui.Text(func() string { return a.pageTitle(a.page.Get()) }).Style(titleStyle)
 			ui.Text(a.statusDetail).Style(mutedStyle).Style(s.SingleLine(true))
 		})
-		ui.Row().Style(statusPill).Children(func() {
+		ui.Row().Style(s.Dynamic(func() s.Attr {
+			if a.running.Get() {
+				return s.Of(statusPillBase, s.Background(softAccentBg), s.BorderColor(softAccentRim))
+			}
+			return s.Of(statusPillBase, s.Background(s.Palette.Surface), s.BorderColor(s.Palette.Border))
+		})).Children(func() {
 			ui.Box().Style(s.Of(s.Width(9), s.Height(9), s.Radius(5), s.Background(func() s.Color {
 				if a.running.Get() {
 					return s.Palette.Success
 				}
 				return s.Palette.TextMuted
 			})))
-			ui.Text(a.status).Style(s.Of(s.FontSize(12), s.FontWeight(s.Medium)))
+			ui.Text(a.status).Style(s.Of(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(func() s.Color {
+				if a.running.Get() {
+					return softAccentInk
+				}
+				return s.Palette.TextMuted
+			})))
 		})
 		ui.Show(func() bool { return a.isServer() }, func() {
 			primaryAction(tr("Start server"), func() bool { return a.running.Get() || a.busy.Load() }, func() { a.startFromUI("server") })
@@ -338,7 +353,7 @@ func (a *App) computersView() {
 		}, func() {
 			ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(8))).Children(func() {
 				ui.For(a.computers, func(name string) string { return name }, func(name string) {
-					ui.Row().Style(s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(10), s.Align(s.Center), s.Padding(10, 12), s.Radius(8), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border))).Children(func() {
+					ui.Row().Style(s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(10), s.Align(s.Center), s.Padding(10, 12), s.Radius(12), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border))).Children(func() {
 						ui.Column().Style(s.Of(s.Gap(2), s.Grow(1))).Children(func() {
 							ui.Text(name).Style(s.FontWeight(s.Bold))
 							ui.Show(func() bool { return strings.EqualFold(a.computerName.Get(), name) }, func() {
@@ -414,7 +429,7 @@ func (a *App) hotkeysView() {
 		}, func() {
 			ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(8))).Children(func() {
 				ui.For(a.hotkeyLines, func(line string) string { return line }, func(line string) {
-					ui.Row().Style(s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Padding(10, 12), s.Radius(8), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border))).Children(func() {
+					ui.Row().Style(s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Padding(10, 12), s.Radius(12), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border))).Children(func() {
 						ui.Text(line).Style(s.Grow(1), monoStyle).Selectable()
 						dangerAction(tr("Remove"), func() { a.removeHotkey(line) })
 					})
