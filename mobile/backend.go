@@ -104,7 +104,7 @@ func (b *androidBackend) SynthesizeKey(event input.KeyEvent) error {
 		b.mask = event.Mask
 		b.mu.Unlock()
 	}
-	b.bridge.SynthesizeKey(event.KeyID, event.Mask, event.KeyUp, event.IsRepeat)
+	b.bridge.SynthesizeKey(int(event.KeyID), int(event.Mask), event.KeyUp, event.IsRepeat)
 	return nil
 }
 
@@ -128,7 +128,7 @@ func (b *androidBackend) Clipboard(format uint32) ([]byte, error) {
 	if format != input.FormatText {
 		return nil, input.ErrUnsupported
 	}
-	data := b.bridge.Clipboard(format)
+	data := b.bridge.Clipboard(int(format))
 	if len(data) == 0 {
 		return nil, input.ErrUnsupported
 	}
@@ -150,7 +150,7 @@ func (b *androidBackend) SetClipboard(format uint32, data []byte) error {
 		b.bridge.Log(fmt.Sprintf("remote clipboard text too large: %d bytes", len(data)))
 		return input.ErrUnsupported
 	}
-	b.bridge.SetClipboard(format, data)
+	b.bridge.SetClipboard(int(format), data)
 	return nil
 }
 

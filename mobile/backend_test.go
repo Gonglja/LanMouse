@@ -45,9 +45,9 @@ func (b *recordBridge) Wheel(dx, dy int) {
 	b.wheels = append(b.wheels, [2]int{dx, dy})
 	b.mu.Unlock()
 }
-func (b *recordBridge) SynthesizeKey(keyID uint32, mask uint16, keyUp, isRepeat bool) {
+func (b *recordBridge) SynthesizeKey(keyID, mask int, keyUp, isRepeat bool) {
 	b.mu.Lock()
-	b.keys = append(b.keys, input.KeyEvent{KeyID: keyID, Mask: mask, KeyUp: keyUp, IsRepeat: isRepeat})
+	b.keys = append(b.keys, input.KeyEvent{KeyID: uint32(keyID), Mask: uint16(mask), KeyUp: keyUp, IsRepeat: isRepeat})
 	b.mu.Unlock()
 }
 func (b *recordBridge) ReleaseAllKeys() {
@@ -55,13 +55,13 @@ func (b *recordBridge) ReleaseAllKeys() {
 	b.buttons = append(b.buttons, "releaseAll")
 	b.mu.Unlock()
 }
-func (b *recordBridge) ActiveModifiers() uint16 { return 0 }
-func (b *recordBridge) Clipboard(format uint32) []byte {
+func (b *recordBridge) ActiveModifiers() int { return 0 }
+func (b *recordBridge) Clipboard(format int) []byte {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return append([]byte(nil), b.clip...)
 }
-func (b *recordBridge) SetClipboard(format uint32, data []byte) {
+func (b *recordBridge) SetClipboard(format int, data []byte) {
 	b.mu.Lock()
 	b.setClip = append([]byte(nil), data...)
 	b.mu.Unlock()

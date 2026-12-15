@@ -1,6 +1,8 @@
 package mobile
 
 // Bridge is implemented by the Android Kotlin layer.
+// Integer parameter types are int (not uint16/uint32) because gobind only
+// supports int for Java-implemented interfaces.
 type Bridge interface {
 	ScreenWidth() int
 	ScreenHeight() int
@@ -8,11 +10,11 @@ type Bridge interface {
 	MouseDown(button int)
 	MouseUp(button int)
 	Wheel(dx, dy int)
-	SynthesizeKey(keyID uint32, mask uint16, keyUp, isRepeat bool)
+	SynthesizeKey(keyID, mask int, keyUp, isRepeat bool)
 	ReleaseAllKeys()
-	ActiveModifiers() uint16
-	Clipboard(format uint32) []byte
-	SetClipboard(format uint32, data []byte)
+	ActiveModifiers() int
+	Clipboard(format int) []byte
+	SetClipboard(format int, data []byte)
 	SetPointerVisible(visible bool)
 	Log(message string)
 }
