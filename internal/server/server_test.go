@@ -1,0 +1,100 @@
+package server
+
+import (
+	"net"
+	"testing"
+	"time"
+
+	"github.com/lan-mouse/lan-mouse/internal/config"
+	"github.com/lan-mouse/lan-mouse/internal/input"
+	"github.com/lan-mouse/lan-mouse/internal/logging"
+	"github.com/lan-mouse/lan-mouse/internal/protocol"
+	"github.com/lan-mouse/lan-mouse/serverconfig"
+)
+
+func testServer(t *testing.T) *Server {
+	t.Helper()
+	cfg := serverconfig.New(); _ = cfg.AddComputer("host"); _ = cfg.AddComputer("client1"); _ = cfg.AddComputer("dup")
+	s := New(Options{Config: cfg, Settings: config.New(), Input: input.NewNoop(), Log: logging.New("error", ""), Port: 0, ListenAddr: "127.0.0.1:0", ClipboardEnabled: true, MaxClipboardKB: 3072})
+	if err := s.Start(); err != nil { t.Fatal(err) }
+	t.Cleanup(func(){ _ = s.Stop() })
+	return s
+}
+
+func TestHelloAndInfoHandshake(t *testing.T) {
+	s := testServer(t)
+	conn, err := net.Dial("tcp", s.Addr().String()); if err != nil { t.Fatal(err) }
+	defer conn.Close()
+	p, err := protocol.ReadPacket(conn); if err != nil { t.Fatal(err) }
+	name, major, minor, err := protocol.ParseHello(p); if err != nil || name != "Barrier" || major != 1 || minor != 8 { t.Fatalf("hello: %q %d %d %v", name, major, minor, err) }
+	if err := protocol.WritePacket(conn, protocol.HelloBack(name, 1, 8, "client1")); err != nil { t.Fatal(err) }
+	if err := protocol.WritePacket(conn, protocol.Info(0, 0, 1920, 1080, 0, 960, 540)); err != nil { t.Fatal(err) }
+	deadline := time.Now().Add(2*time.Second); _ = conn.SetReadDeadline(deadline)
+	var ack bool
+	for !ack {
+		p, err = protocol.ReadPacket(conn); if err != nil { t.Fatal(err) }
+		if protocol.Code(p) == protocol.MsgCInfoAck { ack = true }
+	}
+	time.Sleep(50*time.Millisecond)
+	if got := s.Clients(); len(got) != 1 || got[0] != "client1" { t.Fatalf("clients = %v", got) }
+}
+
+func TestUnknownClientRejected(t *testing.T) {
+	s := testServer(t)
+	conn, err := net.Dial("tcp", s.Addr().String()); if err != nil { t.Fatal(err) }
+	defer conn.Close()
+	p, _ := protocol.ReadPacket(conn); name, _, _, _ := protocol.ParseHello(p)
+	_ = protocol.WritePacket(conn, protocol.HelloBack(name, 1, 8, "stranger"))
+	p, err = protocol.ReadPacket(conn); if err != nil { t.Fatal(err) }
+	if protocol.Code(p) != protocol.MsgEUnknown { t.Fatalf("expected EUNK, got %q", protocol.Code(p)) }
+}
+
+func TestDuplicateClientRejected(t *testing.T) {
+	s := testServer(t)
+	c1, _ := net.Dial("tcp", s.Addr().String()); defer c1.Close()
+	p, _ := protocol.ReadPacket(c1); name, _, _, _ := protocol.ParseHello(p); _ = protocol.WritePacket(c1, protocol.HelloBack(name, 1, 8, "dup"))
+	_ = protocol.WritePacket(c1, protocol.Info(0,0,100,100,0,50,50))
+	time.Sleep(50*time.Millisecond)
+	c2, _ := net.Dial("tcp", s.Addr().String()); defer c2.Close()
+	p, _ = protocol.ReadPacket(c2); _ = protocol.WritePacket(c2, protocol.HelloBack(name, 1, 8, "dup"))
+	p, err := protocol.ReadPacket(c2); if err != nil { t.Fatal(err) }
+	if protocol.Code(p) != protocol.MsgEBusy { t.Fatalf("expected EBUSY, got %q", protocol.Code(p)) }
+}
+
+func TestHandshakeSequence(t *testing.T) {
+	s := testServer(t)
+	s.opts.Settings.Set(config.KeyServerHeartbeat, "1000")
+	conn, err := net.Dial("tcp", s.Addr().String()); if err != nil { t.Fatal(err) }
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(4 * time.Second))
+	p, err := protocol.ReadPacket(conn); if err != nil { t.Fatal(err) }
+	name, _, _, err := protocol.ParseHello(p); if err != nil { t.Fatal(err) }
+	if err := protocol.WritePacket(conn, protocol.HelloBack(name, 1, 8, "client1")); err != nil { t.Fatal(err) }
+	p, err = protocol.ReadPacket(conn); if err != nil { t.Fatal(err) }
+	if protocol.Code(p) != protocol.MsgQInfo { t.Fatalf("after hello-back expected QINF, got %q", protocol.Code(p)) }
+	if err := protocol.WritePacket(conn, protocol.Info(0, 0, 1920, 1080, 0, 960, 540)); err != nil { t.Fatal(err) }
+	var got []string
+	for len(got) < 3 {
+		p, err = protocol.ReadPacket(conn); if err != nil { t.Fatal(err) }
+		got = append(got, protocol.Code(p))
+	}
+	if got[0] != protocol.MsgCInfoAck || got[1] != protocol.MsgCResetOptions || got[2] != protocol.MsgDSetOptions { t.Fatalf("handshake after DINF = %v", got) }
+	// A protocol-1.8 client receives periodic CALV keep-alives.
+	p, err = protocol.ReadPacket(conn)
+	if err != nil { t.Fatalf("no keep-alive: %v", err) }
+	if protocol.Code(p) != protocol.MsgCKeepAlive { t.Fatalf("expected CALV, got %q", protocol.Code(p)) }
+}
+
+func TestListenAddrInheritsPort(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil { t.Fatal(err) }
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	cfg := serverconfig.New(); _ = cfg.AddComputer("host")
+	s := New(Options{Config: cfg, Settings: config.New(), Input: input.NewNoop(), Log: logging.New("error", ""), Port: port, ListenAddr: "127.0.0.1"})
+	if err := s.Start(); err != nil { t.Fatalf("start with bare host: %v", err) }
+	defer s.Stop()
+	conn, err := net.Dial("tcp", s.Addr().String())
+	if err != nil { t.Fatal(err) }
+	_ = conn.Close()
+}

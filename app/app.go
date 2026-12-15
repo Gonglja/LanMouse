@@ -1,0 +1,220 @@
+// Package app contains reusable core startup logic.
+package app
+
+import (
+	"crypto/tls"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+
+	"github.com/lan-mouse/lan-mouse/internal/client"
+	"github.com/lan-mouse/lan-mouse/internal/config"
+	"github.com/lan-mouse/lan-mouse/internal/input"
+	"github.com/lan-mouse/lan-mouse/internal/hotkey"
+	"github.com/lan-mouse/lan-mouse/internal/ipc"
+	"github.com/lan-mouse/lan-mouse/internal/logging"
+	"github.com/lan-mouse/lan-mouse/internal/secure"
+	"github.com/lan-mouse/lan-mouse/internal/server"
+	"github.com/lan-mouse/lan-mouse/internal/version"
+	"github.com/lan-mouse/lan-mouse/serverconfig"
+)
+
+// Mode selects the core role.
+type Mode string
+
+const (
+	ModeServer Mode = "server"
+	ModeClient Mode = "client"
+)
+
+// Options configures a core process.
+type Options struct {
+	Mode Mode
+	// Port optionally overrides the configured core/port for this run.
+	Port int
+	// Host optionally overrides the configured client remote host for this run.
+	Host string
+	SettingsFile string
+	MultiInstance bool
+	Log *logging.Logger
+	Input input.Backend
+	// TrustPrompt optionally asks the desktop user to confirm a new peer fingerprint.
+	TrustPrompt func(fingerprint string) bool
+}
+
+// Core is a running server or client process.
+type Core struct {
+	Mode Mode
+	Manager *config.Manager
+	Server *server.Server
+	Client *client.Client
+	IPC *ipc.Server
+	Input input.Backend
+	Log *logging.Logger
+}
+
+// Status describes the running core for the GUI and CLI.
+type Status struct {
+	Running bool
+	Mode Mode
+	Clients []string
+	Active string
+	Connected bool
+	Address string
+	ProtocolMinor uint16
+}
+
+// Status returns a point-in-time snapshot of the core.
+func (c *Core) Status() Status {
+	if c == nil { return Status{} }
+	st := Status{Running: true, Mode: c.Mode}
+	if c.Server != nil {
+		st.Clients = c.Server.Clients()
+		st.Active = c.Server.ActiveName()
+		if a := c.Server.Addr(); a != nil { st.Address = a.String() }
+	} else if c.Client != nil {
+		st.Connected = c.Client.Connected()
+		st.ProtocolMinor = c.Client.Version()
+	}
+	return st
+}
+
+// Start opens settings and starts the selected role.
+func Start(opts Options) (*Core, error) {
+	m, err := config.Open(opts.SettingsFile); if err != nil { return nil, err }
+	if opts.Port > 0 {
+		m.Values.Set(config.KeyCorePort, fmt.Sprint(opts.Port))
+	}
+	log := opts.Log; if log == nil { log = logging.New(m.Values.GetDefaulted(config.KeyLogLevel), "") }
+	core := &Core{Mode: opts.Mode, Manager: m, Log: log}
+	if attached, err := attachExisting(opts.MultiInstance); err == nil && attached { return nil, fmt.Errorf("an instance is already running") }
+	if m.Values.BoolDefaulted(config.KeySecurityTLS) {
+		id, err := secure.LoadOrCreate(m.CertificatePath(), m.Values.IntDefaulted(config.KeySecurityKeySize))
+		if err != nil { return nil, fmt.Errorf("tls identity: %w", err) }
+		log.Info("tls identity loaded", "fingerprint", id.Fingerprint)
+	}
+	backend := input.New()
+	core.Input = backend
+	if err := backend.Start(); err != nil { log.Warn("native input backend unavailable", "error", err) }
+	switch opts.Mode {
+	case ModeServer:
+		if err := m.EnsureLayoutConfig(); err != nil { return nil, err }
+		// Keep the internal GUI grid in sync with the configured computer groups.
+		m.Values.EnsureInternalGrid()
+		cfg, err := serverconfig.Load(m.EffectiveServerConfigPath())
+		if err != nil { return nil, err }
+		if !cfg.IsComputer(m.Values.GetDefaulted(config.KeyCoreComputerName)) {
+			_ = cfg.AddComputer(m.Values.GetDefaulted(config.KeyCoreComputerName))
+		}
+		// Every client must be listed in the server configuration.
+		// Add configured GUI computers so a freshly generated config can accept them.
+		for _, group := range m.Values.Groups() {
+			if !strings.HasPrefix(group, "computer_") { continue }
+			name := m.Values.Get(group + "/name")
+			if name == "" { name = strings.TrimPrefix(group, "computer_") }
+			if !cfg.IsComputer(name) { _ = cfg.AddComputer(name) }
+		}
+		var tlsCfg *tls.Config
+		if m.Values.BoolDefaulted(config.KeySecurityTLS) {
+			id, _ := secure.LoadOrCreate(m.CertificatePath(), m.Values.IntDefaulted(config.KeySecurityKeySize))
+			tlsCfg = secure.ServerConfig(id, m.Values.BoolDefaulted(config.KeySecurityCheckPeers))
+			tlsCfg = secure.ApplyServer(tlsCfg, secure.PeerPolicy{Database: secure.TrustedDatabase{Path: m.TrustedClientsPath()}, Check: m.Values.BoolDefaulted(config.KeySecurityCheckPeers), Log: log, TrustPrompt: opts.TrustPrompt})
+		}
+		srv := server.New(server.Options{
+			Config: cfg, Settings: m.Values, Input: backend, Log: log,
+			ProtocolName: protocolDisplayName(m), Port: m.Values.IntDefaulted(config.KeyCorePort),
+			ListenAddr: m.Values.Get(config.KeyCoreInterface), TLSConfig: tlsCfg,
+			ClipboardEnabled: m.Values.BoolDefaulted(config.KeyServerEnableClipboard),
+			MaxClipboardKB: m.Values.IntDefaulted(config.KeyServerClipboardSize) * 1024,
+			RelativeMoves: m.Values.BoolDefaulted(config.KeyServerRelativeMouse),
+			Hotkeys: hotkey.ParseRules(cfg.Hotkeys),
+			EnableEnterCommand: m.Values.BoolDefaulted(config.KeyCoreEnableEnterCommand), EnterCommand: m.Values.GetDefaulted(config.KeyCoreEnterCommand),
+			EnableExitCommand: m.Values.BoolDefaulted(config.KeyCoreEnableExitCommand), ExitCommand: m.Values.GetDefaulted(config.KeyCoreExitCommand),
+		})
+		if err := srv.Start(); err != nil { return nil, err }
+		core.Server = srv
+	case ModeClient:
+		var tlsCfg *tls.Config
+		if m.Values.BoolDefaulted(config.KeySecurityTLS) {
+			id, _ := secure.LoadOrCreate(m.CertificatePath(), m.Values.IntDefaulted(config.KeySecurityKeySize))
+			tlsCfg = secure.ClientConfig(id, m.Values.BoolDefaulted(config.KeySecurityCheckPeers))
+			tlsCfg = secure.ApplyClient(tlsCfg, secure.PeerPolicy{Database: secure.TrustedDatabase{Path: m.TrustedServersPath()}, Check: m.Values.BoolDefaulted(config.KeySecurityCheckPeers), Log: log, TrustPrompt: opts.TrustPrompt})
+		}
+		hosts := m.Values.List(config.KeyClientRemoteHost)
+		if len(hosts) == 0 {
+			if h := strings.TrimSpace(m.Values.Get(config.KeyClientRemoteHost)); h != "" { hosts = []string{h} }
+		}
+		if h := strings.TrimSpace(opts.Host); h != "" {
+			hosts = []string{h}
+		}
+		cl := client.New(client.Options{
+			Settings: m.Values, Input: backend, Log: log,
+			ServerHosts: hosts,
+			Port: m.Values.IntDefaulted(config.KeyCorePort), TLSConfig: tlsCfg,
+			Name: m.Values.GetDefaulted(config.KeyCoreComputerName),
+		})
+		go func(){ if err := cl.Run(); err != nil { log.Error("client stopped", "error", err) } }()
+		core.Client = cl
+	default:
+		return nil, fmt.Errorf("invalid mode %q", opts.Mode)
+	}
+	core.IPC = ipc.NewServer("lan-mouse-core", func(command, args string) string {
+		switch command {
+		case "stop":
+			core.Stop()
+			return "ok"
+		case "status":
+			if core.Server != nil { return "status=server:" + fmt.Sprint(len(core.Server.Clients())) }
+			return "status=client"
+		case "clients":
+			if core.Server != nil { return "clients=" + fmt.Sprint(core.Server.Clients()) }
+			return "clients="
+		}
+		return "error=unknown command"
+	})
+	_ = core.IPC.Listen()
+	core.IPC.Broadcast("connectionState", "connected")
+	return core, nil
+}
+
+func protocolDisplayName(m *config.Manager) string {
+	switch m.Values.GetDefaulted(config.KeyServerProtocol) {
+	case "synergy", "Synergy": return "Synergy"
+	default: return "Barrier"
+	}
+}
+
+// Stop cleanly shuts down the core.
+func (c *Core) Stop() {
+	if c == nil { return }
+	if c.Server != nil { _ = c.Server.Stop(); c.Server = nil }
+	if c.Client != nil { c.Client.Stop(); c.Client = nil }
+	if c.Input != nil { _ = c.Input.Stop(); c.Input = nil }
+	if c.IPC != nil { c.IPC.Broadcast("bye", ""); _ = c.IPC.Close(); c.IPC = nil }
+}
+
+// Wait blocks while the core is running.
+func (c *Core) Wait() {
+	for { time.Sleep(time.Second); if c.Server == nil && (c.Client == nil || !c.Client.Connected()) { return } }
+}
+
+// Attach checks for an existing core via IPC.
+func attachExisting(multi bool) (bool, error) {
+	if multi { return false, nil }
+	c, err := ipc.Dial("lan-mouse-core", version.Version+"+"+"go"); if err != nil { return false, nil }
+	defer c.Close()
+	return true, nil
+}
+
+// VersionString returns the protocol-compatible version banner.
+func VersionString() string { return fmt.Sprintf("%s v%s (%s) protocol v%d.%d", version.Name, version.Version, version.DisplayVersion, version.ProtocolMajor, version.ProtocolMinor) }
+
+// RunCommand executes a configured enter/exit shell command.
+func RunCommand(command string) error {
+	if command == "" { return nil }
+	cmd := exec.Command("sh", "-c", command)
+	if os.PathSeparator == '\\' { cmd = exec.Command("cmd.exe", "/C", command) }
+	return cmd.Run()
+}

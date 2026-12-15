@@ -1,0 +1,1274 @@
+// Package gui implements the Lan Mouse desktop application with github.com/egoist/mygo.
+package gui
+
+import (
+	"encoding/hex"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"github.com/lan-mouse/lan-mouse/app"
+	"github.com/lan-mouse/lan-mouse/internal/config"
+	"github.com/lan-mouse/lan-mouse/internal/logging"
+	"github.com/lan-mouse/lan-mouse/internal/protocol"
+	"github.com/lan-mouse/lan-mouse/internal/secure"
+	"github.com/lan-mouse/lan-mouse/internal/version"
+	dc "github.com/lan-mouse/lan-mouse/serverconfig"
+)
+
+const (
+	maxGridCols  = 8
+	maxGridRows  = 6
+	maxGridCells = maxGridCols * maxGridRows
+)
+
+type gridCell struct {
+	Computer *ui.Signal[string]
+	Over     *ui.Signal[bool]
+}
+
+type snapshot struct {
+	running bool
+	status  string
+	detail  string
+	clients string
+	active  string
+	logs    string
+}
+
+// App is the MyGo application state and the in-process core controller.
+type App struct {
+	settingsFile string
+	manager      *config.Manager
+	logBuf       *logging.Buffer
+	log          *logging.Logger
+	logPath      string
+
+	mu        sync.Mutex
+	core      *app.Core
+	win       *mygo.Window
+	tray      *mygo.Tray
+	quitting  bool
+	awake     func()
+	keepAwake func()
+	done      chan struct{}
+	doneOnce  sync.Once
+	busy      atomic.Bool
+
+	snapMu sync.Mutex
+	snap   snapshot
+
+	// Native UI state (created on the main goroutine and owned by the UI).
+	lang            *ui.Signal[string]
+	langRev         *ui.Signal[int]
+	page            *ui.Signal[string]
+	mode            *ui.Signal[string]
+	computerName    *ui.Signal[string]
+	interfaceAddr   *ui.Signal[string]
+	port            *ui.Signal[string]
+	remoteHost      *ui.Signal[string]
+	retryInterval   *ui.Signal[string]
+	heartbeat       *ui.Signal[string]
+	protocolName    *ui.Signal[string]
+	logLevel        *ui.Signal[string]
+	certPath        *ui.Signal[string]
+	keySize         *ui.Signal[string]
+	clipboardSize   *ui.Signal[string]
+	switchDelay     *ui.Signal[string]
+	doubleTap       *ui.Signal[string]
+	xScale          *ui.Signal[string]
+	yScale          *ui.Signal[string]
+	gridWidth       *ui.Signal[string]
+	gridHeight      *ui.Signal[string]
+	enterCommand    *ui.Signal[string]
+	exitCommand     *ui.Signal[string]
+	tlsEnabled      *ui.Signal[bool]
+	checkPeers      *ui.Signal[bool]
+	clipboardOn     *ui.Signal[bool]
+	relativeMoves   *ui.Signal[bool]
+	enableDelay     *ui.Signal[bool]
+	enableDoubleTap *ui.Signal[bool]
+	defaultLock     *ui.Signal[bool]
+	disableLock     *ui.Signal[bool]
+	enableEnter     *ui.Signal[bool]
+	enableExit      *ui.Signal[bool]
+	languageSync    *ui.Signal[bool]
+	invertX         *ui.Signal[bool]
+	invertY         *ui.Signal[bool]
+	preventSleep    *ui.Signal[bool]
+	heartbeatOn     *ui.Signal[bool]
+	win32Foreground *ui.Signal[bool]
+
+	status           *ui.Signal[string]
+	statusDetail     *ui.Signal[string]
+	clientsText      *ui.Signal[string]
+	activeText       *ui.Signal[string]
+	logText          *ui.Signal[string]
+	notice           *ui.Signal[string]
+	fingerprint      *ui.Signal[string]
+	certArt          *ui.Signal[string]
+	trustedText      *ui.Signal[string]
+	serverConfigPath *ui.Signal[string]
+	running          *ui.Signal[bool]
+	serverConfig     *ui.Signal[string]
+	hotkeyLines      *ui.Signal[[]string]
+	computers        *ui.Signal[[]string]
+	computerOptions  *ui.Signal[[]string]
+	unplacedOver     *ui.Signal[bool]
+	newComputer      *ui.Signal[string]
+	hotkeyCondition  *ui.Signal[string]
+	hotkeyAction     *ui.Signal[string]
+	hotkeyRelease    *ui.Signal[string]
+	gridCols         *ui.Signal[int]
+	gridRows         *ui.Signal[int]
+	gridCellCount    *ui.Signal[int]
+	gridCells        []*gridCell
+}
+
+// New opens the settings and builds the native UI state.
+func New(settingsFile string) (*App, error) {
+	m, err := config.Open(settingsFile)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.EnsureLayoutConfig(); err != nil {
+		return nil, err
+	}
+	m.Values.EnsureInternalGrid()
+	a := &App{
+		settingsFile: settingsFile,
+		manager:      m,
+		logBuf:       logging.NewBuffer(2500),
+		done:         make(chan struct{}),
+	}
+	level := m.Values.GetDefaulted(config.KeyLogLevel)
+	a.logPath = m.Values.Get(config.KeyLogFile)
+	if a.logPath == "" && m.Values.BoolDefaulted(config.KeyLogToFile) {
+		a.logPath = filepath.Join(m.SettingsPath(), "lan-mouse.log")
+	}
+	a.log = logging.NewWithBuffer(level, a.logPath, a.logBuf)
+	setUILang(mygo.App.Locale())
+	a.initSignals()
+	a.loadSignals()
+	a.rebuildComputers()
+	a.reloadServerConfig()
+	a.refreshSecurity()
+	a.snap = a.computeSnapshot()
+	a.status.Set(a.snap.status)
+	a.statusDetail.Set(a.snap.detail)
+	a.clientsText.Set(a.snap.clients)
+	a.activeText.Set(a.snap.active)
+	a.logText.Set(a.snap.logs)
+	a.running.Set(a.snap.running)
+	return a, nil
+}
+
+func (a *App) initSignals() {
+	a.page = ui.NewSignal("overview")
+	a.lang = ui.NewSignal(normalizeLang(mygo.App.Locale()))
+	a.langRev = ui.NewSignal(0)
+	a.mode = ui.NewSignal("server")
+	a.computerName = ui.NewSignal("")
+	a.interfaceAddr = ui.NewSignal("")
+	a.port = ui.NewSignal("24800")
+	a.remoteHost = ui.NewSignal("")
+	a.retryInterval = ui.NewSignal("1000")
+	a.heartbeat = ui.NewSignal("5000")
+	a.protocolName = ui.NewSignal("barrier")
+	a.logLevel = ui.NewSignal("info")
+	a.certPath = ui.NewSignal("")
+	a.keySize = ui.NewSignal("2048")
+	a.clipboardSize = ui.NewSignal("3")
+	a.switchDelay = ui.NewSignal("250")
+	a.doubleTap = ui.NewSignal("250")
+	a.xScale = ui.NewSignal("1")
+	a.yScale = ui.NewSignal("1")
+	a.gridWidth = ui.NewSignal("5")
+	a.gridHeight = ui.NewSignal("3")
+	a.enterCommand = ui.NewSignal("")
+	a.exitCommand = ui.NewSignal("")
+	a.tlsEnabled = ui.NewSignal(true)
+	a.checkPeers = ui.NewSignal(true)
+	a.clipboardOn = ui.NewSignal(true)
+	a.relativeMoves = ui.NewSignal(false)
+	a.enableDelay = ui.NewSignal(false)
+	a.enableDoubleTap = ui.NewSignal(false)
+	a.defaultLock = ui.NewSignal(false)
+	a.disableLock = ui.NewSignal(false)
+	a.enableEnter = ui.NewSignal(false)
+	a.enableExit = ui.NewSignal(false)
+	a.languageSync = ui.NewSignal(true)
+	a.invertX = ui.NewSignal(false)
+	a.invertY = ui.NewSignal(false)
+	a.preventSleep = ui.NewSignal(false)
+	a.heartbeatOn = ui.NewSignal(true)
+	a.win32Foreground = ui.NewSignal(true)
+
+	a.status = ui.NewSignal(tr("Stopped"))
+	a.statusDetail = ui.NewSignal(tr("Core is not running."))
+	a.clientsText = ui.NewSignal(tr("No clients connected."))
+	a.activeText = ui.NewSignal("")
+	a.logText = ui.NewSignal("")
+	a.notice = ui.NewSignal("")
+	a.fingerprint = ui.NewSignal("")
+	a.certArt = ui.NewSignal("")
+	a.trustedText = ui.NewSignal("")
+	a.serverConfigPath = ui.NewSignal("")
+	a.running = ui.NewSignal(false)
+	a.serverConfig = ui.NewSignal("")
+	a.hotkeyLines = ui.NewSignalFunc([]string(nil), nil)
+	a.computers = ui.NewSignalFunc([]string(nil), nil)
+	a.computerOptions = ui.NewSignalFunc([]string{""}, nil)
+	a.unplacedOver = ui.NewSignal(false)
+	a.newComputer = ui.NewSignal("")
+	a.hotkeyCondition = ui.NewSignal("keystroke(Control+Alt+F9)")
+	a.hotkeyAction = ui.NewSignal("toggleCursor()")
+	a.hotkeyRelease = ui.NewSignal("")
+	a.gridCols = ui.NewSignal(5)
+	a.gridRows = ui.NewSignal(3)
+	a.gridCellCount = ui.NewSignal(15)
+	a.gridCells = make([]*gridCell, maxGridCells)
+	for i := range a.gridCells {
+		a.gridCells[i] = &gridCell{Computer: ui.NewSignal(""), Over: ui.NewSignal(false)}
+	}
+}
+
+func normalizeMode(s string) string {
+	if strings.EqualFold(strings.TrimSpace(s), "client") {
+		return "client"
+	}
+	return "server"
+}
+
+func boolString(b bool) string {
+	if b {
+		return "true"
+	}
+	return "false"
+}
+
+func (a *App) loadSignals() {
+	v := a.manager.Values
+	a.mode.Set(normalizeMode(v.GetDefaulted(config.KeyCoreMode)))
+	a.computerName.Set(v.GetDefaulted(config.KeyCoreComputerName))
+	a.interfaceAddr.Set(v.Get(config.KeyCoreInterface))
+	a.port.Set(v.GetDefaulted(config.KeyCorePort))
+	a.remoteHost.Set(v.GetDefaulted(config.KeyClientRemoteHost))
+	a.retryInterval.Set(v.GetDefaulted(config.KeyClientDynamicRetry))
+	if a.retryInterval.Peek() == "" {
+		a.retryInterval.Set("1000")
+	}
+	a.heartbeat.Set(v.GetDefaulted(config.KeyServerHeartbeat))
+	a.protocolName.Set(strings.ToLower(v.GetDefaulted(config.KeyServerProtocol)))
+	if a.protocolName.Peek() == "" {
+		a.protocolName.Set("barrier")
+	}
+	a.logLevel.Set(v.GetDefaulted(config.KeyLogLevel))
+	cp := v.GetDefaulted(config.KeySecurityCertificate)
+	if cp == "" {
+		cp = a.manager.CertificatePath()
+	}
+	a.certPath.Set(cp)
+	a.keySize.Set(v.GetDefaulted(config.KeySecurityKeySize))
+	a.clipboardSize.Set(v.GetDefaulted(config.KeyServerClipboardSize))
+	a.switchDelay.Set(v.GetDefaulted(config.KeyServerSwitchDelay))
+	a.doubleTap.Set(v.GetDefaulted(config.KeyServerSwitchDoubleTap))
+	a.xScale.Set(strconv.FormatFloat(v.FloatDefaulted(config.KeyClientXScrollScale), 'f', -1, 64))
+	a.yScale.Set(strconv.FormatFloat(v.FloatDefaulted(config.KeyClientYScrollScale), 'f', -1, 64))
+	a.gridWidth.Set(v.GetDefaulted(config.KeyServerGridWidth))
+	a.gridHeight.Set(v.GetDefaulted(config.KeyServerGridHeight))
+	a.enterCommand.Set(v.GetDefaulted(config.KeyCoreEnterCommand))
+	a.exitCommand.Set(v.GetDefaulted(config.KeyCoreExitCommand))
+	a.tlsEnabled.Set(v.BoolDefaulted(config.KeySecurityTLS))
+	a.checkPeers.Set(v.BoolDefaulted(config.KeySecurityCheckPeers))
+	a.clipboardOn.Set(v.BoolDefaulted(config.KeyServerEnableClipboard))
+	a.relativeMoves.Set(v.BoolDefaulted(config.KeyServerRelativeMouse))
+	a.enableDelay.Set(v.BoolDefaulted(config.KeyServerEnableSwitchDelay))
+	a.enableDoubleTap.Set(v.BoolDefaulted(config.KeyServerEnableSwitchDoubleTap))
+	a.defaultLock.Set(v.BoolDefaulted(config.KeyServerDefaultLock))
+	a.disableLock.Set(v.BoolDefaulted(config.KeyServerDisableLock))
+	a.enableEnter.Set(v.BoolDefaulted(config.KeyCoreEnableEnterCommand))
+	a.enableExit.Set(v.BoolDefaulted(config.KeyCoreEnableExitCommand))
+	a.languageSync.Set(v.BoolDefaulted(config.KeyClientLanguageSync))
+	a.invertX.Set(v.BoolDefaulted(config.KeyClientInvertXScroll))
+	a.invertY.Set(v.BoolDefaulted(config.KeyClientInvertYScroll))
+	a.preventSleep.Set(v.BoolDefaulted(config.KeyCorePreventSleep))
+	a.heartbeatOn.Set(v.BoolDefaulted(config.KeyServerEnableHeartbeat))
+	a.win32Foreground.Set(v.BoolDefaulted(config.KeyServerWin32KeepForeground))
+
+	cells, w, h := v.ReadInternalGrid()
+	if w < 1 {
+		w = 1
+	}
+	if w > maxGridCols {
+		w = maxGridCols
+	}
+	if h < 1 {
+		h = 1
+	}
+	if h > maxGridRows {
+		h = maxGridRows
+	}
+	a.gridCols.Set(w)
+	a.gridRows.Set(h)
+	a.gridCellCount.Set(w * h)
+	for i := range a.gridCells {
+		name := ""
+		if i < len(cells) {
+			name = cells[i].Name
+		}
+		a.gridCells[i].Computer.Set(name)
+	}
+}
+
+func (a *App) rebuildComputers() {
+	set := map[string]bool{}
+	for _, n := range a.manager.Values.KnownComputers() {
+		if n != "" {
+			set[n] = true
+		}
+	}
+	if n := strings.TrimSpace(a.computerName.Peek()); n != "" {
+		set[n] = true
+	}
+	for i := 0; i < a.gridCellCount.Peek() && i < len(a.gridCells); i++ {
+		if n := strings.TrimSpace(a.gridCells[i].Computer.Peek()); n != "" {
+			set[n] = true
+		}
+	}
+	names := make([]string, 0, len(set))
+	for n := range set {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	a.computers.Set(names)
+	opts := append([]string{""}, names...)
+	a.computerOptions.Set(opts)
+}
+
+func reflectComputerNames(a *App) []string {
+	v := a.manager.Values
+	for i := 1; i <= a.gridCellCount.Peek() && i <= len(a.gridCells); i++ {
+		name := strings.TrimSpace(a.gridCells[i-1].Computer.Peek())
+		if name != "" {
+			v.Set("computer_"+name+"/name", name)
+		}
+	}
+	return v.KnownComputers()
+}
+
+// ---- settings and configuration ----
+
+func parseIntField(name, raw string, lo, hi int) (int, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || n < lo || n > hi {
+		return 0, fmt.Errorf(tr("%s must be a whole number between %d and %d"), name, lo, hi)
+	}
+	return n, nil
+}
+
+func parseFloatField(name, raw string, lo, hi float64) (float64, error) {
+	n, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	if err != nil || n < lo || n > hi {
+		return 0, fmt.Errorf(tr("%s must be a number between %g and %g"), name, lo, hi)
+	}
+	return n, nil
+}
+
+// applySettingsFromSignals validates the native UI fields and persists them.
+// It reads signals with Peek, so it is safe from button/menu handlers.
+func (a *App) applySettingsFromSignals() error {
+	v := a.manager.Values
+	port, err := parseIntField(tr("Port"), a.port.Peek(), 1, 65535)
+	if err != nil {
+		return err
+	}
+	gw, err := parseIntField(tr("Grid width"), a.gridWidth.Peek(), 1, maxGridCols)
+	if err != nil {
+		return err
+	}
+	gh, err := parseIntField(tr("Grid height"), a.gridHeight.Peek(), 1, maxGridRows)
+	if err != nil {
+		return err
+	}
+	cs, err := parseIntField(tr("Clipboard size"), a.clipboardSize.Peek(), 1, 1024)
+	if err != nil {
+		return err
+	}
+	sd, err := parseIntField(tr("Switch delay"), a.switchDelay.Peek(), 0, 60000)
+	if err != nil {
+		return err
+	}
+	dt, err := parseIntField(tr("Double-tap delay"), a.doubleTap.Peek(), 0, 60000)
+	if err != nil {
+		return err
+	}
+	ks, err := parseIntField(tr("TLS key size"), a.keySize.Peek(), 1024, 8192)
+	if err != nil {
+		return err
+	}
+	xs, err := parseFloatField(tr("Horizontal scroll scale"), a.xScale.Peek(), 0.01, 100)
+	if err != nil {
+		return err
+	}
+	ys, err := parseFloatField(tr("Vertical scroll scale"), a.yScale.Peek(), 0.01, 100)
+	if err != nil {
+		return err
+	}
+	retry, err := parseIntField(tr("Reconnect interval"), a.retryInterval.Peek(), 100, 600000)
+	if err != nil {
+		return err
+	}
+	hb, err := parseIntField(tr("Keep-alive interval"), a.heartbeat.Peek(), 1000, 600000)
+	if err != nil {
+		return err
+	}
+
+	v.Set(config.KeyCoreMode, normalizeMode(a.mode.Peek()))
+	v.Set(config.KeyCoreComputerName, strings.TrimSpace(a.computerName.Peek()))
+	v.Set(config.KeyCoreInterface, strings.TrimSpace(a.interfaceAddr.Peek()))
+	v.Set(config.KeyCorePort, strconv.Itoa(port))
+	v.Set(config.KeyClientRemoteHost, strings.TrimSpace(a.remoteHost.Peek()))
+	v.Set(config.KeyClientDynamicRetry, strconv.Itoa(retry))
+	v.Set(config.KeyServerHeartbeat, strconv.Itoa(hb))
+	v.Set(config.KeyServerProtocol, strings.ToLower(strings.TrimSpace(a.protocolName.Peek())))
+	v.Set(config.KeyLogLevel, strings.ToLower(strings.TrimSpace(a.logLevel.Peek())))
+	v.Set(config.KeySecurityCertificate, strings.TrimSpace(a.certPath.Peek()))
+	v.Set(config.KeySecurityKeySize, strconv.Itoa(ks))
+	v.Set(config.KeyServerClipboardSize, strconv.Itoa(cs))
+	v.Set(config.KeyServerSwitchDelay, strconv.Itoa(sd))
+	v.Set(config.KeyServerSwitchDoubleTap, strconv.Itoa(dt))
+	v.Set(config.KeyServerGridWidth, strconv.Itoa(gw))
+	v.Set(config.KeyServerGridHeight, strconv.Itoa(gh))
+	v.Set(config.KeyClientXScrollScale, strconv.FormatFloat(xs, 'f', -1, 64))
+	v.Set(config.KeyClientYScrollScale, strconv.FormatFloat(ys, 'f', -1, 64))
+	v.Set(config.KeyCoreEnterCommand, a.enterCommand.Peek())
+	v.Set(config.KeyCoreExitCommand, a.exitCommand.Peek())
+	v.Set(config.KeySecurityTLS, boolString(a.tlsEnabled.Peek()))
+	v.Set(config.KeySecurityCheckPeers, boolString(a.checkPeers.Peek()))
+	v.Set(config.KeyServerEnableClipboard, boolString(a.clipboardOn.Peek()))
+	v.Set(config.KeyServerRelativeMouse, boolString(a.relativeMoves.Peek()))
+	v.Set(config.KeyServerEnableSwitchDelay, boolString(a.enableDelay.Peek()))
+	v.Set(config.KeyServerEnableSwitchDoubleTap, boolString(a.enableDoubleTap.Peek()))
+	v.Set(config.KeyServerDefaultLock, boolString(a.defaultLock.Peek()))
+	v.Set(config.KeyServerDisableLock, boolString(a.disableLock.Peek()))
+	v.Set(config.KeyCoreEnableEnterCommand, boolString(a.enableEnter.Peek()))
+	v.Set(config.KeyCoreEnableExitCommand, boolString(a.enableExit.Peek()))
+	v.Set(config.KeyClientLanguageSync, boolString(a.languageSync.Peek()))
+	v.Set(config.KeyClientInvertXScroll, boolString(a.invertX.Peek()))
+	v.Set(config.KeyClientInvertYScroll, boolString(a.invertY.Peek()))
+	v.Set(config.KeyCorePreventSleep, boolString(a.preventSleep.Peek()))
+	v.Set(config.KeyServerEnableHeartbeat, boolString(a.heartbeatOn.Peek()))
+	v.Set(config.KeyServerWin32KeepForeground, boolString(a.win32Foreground.Peek()))
+	if err := a.manager.Save(); err != nil {
+		return err
+	}
+	a.log.SetLevel(v.GetDefaulted(config.KeyLogLevel))
+	a.log.Info("settings saved", "file", a.manager.SettingsPath())
+	return nil
+}
+
+func (a *App) syncLocale(tag string) {
+	loc := normalizeLang(tag)
+	setUILang(loc)
+	if a.lang != nil {
+		a.lang.Set(loc)
+	}
+	if a.langRev != nil {
+		a.langRev.Set(a.langRev.Peek() + 1)
+	}
+}
+
+func (a *App) applyLanguage() {
+	tag := normalizeLang(a.lang.Peek())
+	setUILang(tag)
+	mygo.App.SetLocale(tag)
+	a.syncLocale(mygo.App.Locale())
+	a.notice.Set(tr("Language changed."))
+}
+
+func (a *App) saveSettings() {
+	if err := a.applySettingsFromSignals(); err != nil {
+		a.notice.Set(err.Error())
+		a.log.Error("could not save settings", "error", err)
+		return
+	}
+	a.notice.Set(tr("Settings saved."))
+}
+
+func (a *App) refreshSecurity() {
+	keySize, _ := strconv.Atoi(strings.TrimSpace(a.keySize.Peek()))
+	fp, art := "", ""
+	cp := strings.TrimSpace(a.certPath.Peek())
+	if cp == "" {
+		cp = a.manager.CertificatePath()
+	}
+	if st, err := os.Stat(cp); err == nil && !st.IsDir() {
+		if id, err := secure.LoadOrCreate(cp, keySize); err == nil {
+			fp = id.Fingerprint
+			if raw, err := hex.DecodeString(fp); err == nil {
+				art = secure.Art(raw)
+			}
+		} else {
+			a.log.Warn("could not load TLS identity", "error", err)
+		}
+	}
+	a.fingerprint.Set(fp)
+	a.certArt.Set(art)
+	a.trustedText.Set(a.readTrusted())
+}
+
+// generateIdentity creates or loads the local TLS identity.
+func (a *App) generateIdentity() error {
+	if err := a.applySettingsFromSignals(); err != nil {
+		return err
+	}
+	cp := a.manager.CertificatePath()
+	ks, _ := strconv.Atoi(a.manager.Values.GetDefaulted(config.KeySecurityKeySize))
+	id, err := secure.LoadOrCreate(cp, ks)
+	if err != nil {
+		return err
+	}
+	a.refreshSecurity()
+	a.notice.Set(tr("TLS identity ready: ") + cp)
+	_ = id
+	return nil
+}
+
+func (a *App) readTrusted() string {
+	var b strings.Builder
+	entries := []struct{ label, path string }{
+		{tr("Trusted clients (server)"), a.manager.TrustedClientsPath()},
+		{tr("Trusted servers (client)"), a.manager.TrustedServersPath()},
+	}
+	for _, e := range entries {
+		b.WriteString(e.label + "\n" + e.path + "\n")
+		data, err := os.ReadFile(e.path)
+		if err != nil {
+			if os.IsNotExist(err) {
+				b.WriteString(tr("(empty)") + "\n\n")
+			} else {
+				b.WriteString(tr("error: ") + err.Error() + "\n\n")
+			}
+			continue
+		}
+		text := strings.TrimSpace(string(data))
+		if text == "" {
+			b.WriteString(tr("(empty)") + "\n\n")
+		} else {
+			b.WriteString(text + "\n\n")
+		}
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+func (a *App) clearTrusted() error {
+	for _, p := range []string{a.manager.TrustedClientsPath(), a.manager.TrustedServersPath()} {
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	a.trustedText.Set(a.readTrusted())
+	return nil
+}
+
+// ---- server config and hotkeys ----
+
+func (a *App) reloadServerConfig() {
+	path := a.manager.EffectiveServerConfigPath()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		a.log.Warn("could not read server config", "path", path, "error", err)
+	}
+	a.serverConfigPath.Set(path)
+	a.serverConfig.Set(string(b))
+	if err == nil {
+		a.syncHotkeySignalFromText(string(b))
+	}
+}
+
+func (a *App) writeServerConfig(text string) error {
+	path := a.manager.EffectiveServerConfigPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		return err
+	}
+	a.serverConfigPath.Set(path)
+	return nil
+}
+
+func formatHotkeyRule(h dc.Hotkey) string {
+	out := h.Condition + "=" + strings.Join(h.Actions, ",")
+	if len(h.Release) > 0 {
+		out += ";" + strings.Join(h.Release, ",")
+	}
+	return out
+}
+
+func parseHotkeyRule(line string) (dc.Hotkey, error) {
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return dc.Hotkey{}, fmt.Errorf("%s", tr("hotkey rule is empty"))
+	}
+	cfg, err := dc.Parse(strings.NewReader("section: options\n" + line + "\nend\n"))
+	if err != nil {
+		return dc.Hotkey{}, err
+	}
+	if len(cfg.Hotkeys) == 0 {
+		return dc.Hotkey{}, fmt.Errorf(tr("not a valid input-filter rule: %q"), line)
+	}
+	h := cfg.Hotkeys[0]
+	if strings.TrimSpace(h.Condition) == "" || len(h.Actions) == 0 {
+		return dc.Hotkey{}, fmt.Errorf("%s", tr("hotkey needs a condition and an action"))
+	}
+	return h, nil
+}
+
+func (a *App) syncHotkeySignalFromText(text string) {
+	cfg, err := dc.Parse(strings.NewReader(text))
+	if err != nil {
+		return
+	}
+	lines := make([]string, 0, len(cfg.Hotkeys))
+	for _, h := range cfg.Hotkeys {
+		lines = append(lines, formatHotkeyRule(h))
+	}
+	a.hotkeyLines.Set(lines)
+}
+
+func (a *App) persistHotkeyValues(lines []string) {
+	v := a.manager.Values
+	if len(lines) == 0 {
+		v.Set("internalConfig/hotkeys/size", "")
+	} else {
+		v.Set("internalConfig/hotkeys/size", strconv.Itoa(len(lines)))
+		for i, line := range lines {
+			v.Set(fmt.Sprintf("internalConfig/hotkeys/%d/hotkey", i+1), line)
+		}
+	}
+	_ = a.manager.Save()
+}
+
+func (a *App) syncHotkeysToConfig(lines []string) error {
+	cfg, err := dc.Parse(strings.NewReader(a.serverConfig.Peek()))
+	if err != nil {
+		return fmt.Errorf(tr("fix the server config first: %w"), err)
+	}
+	cfg.Hotkeys = nil
+	for _, line := range lines {
+		h, err := parseHotkeyRule(line)
+		if err != nil {
+			return err
+		}
+		cfg.Hotkeys = append(cfg.Hotkeys, h)
+	}
+	text := cfg.Format()
+	a.serverConfig.Set(text)
+	if err := a.writeServerConfig(text); err != nil {
+		return err
+	}
+	a.persistHotkeyValues(lines)
+	return nil
+}
+
+func (a *App) addHotkey() {
+	cond := strings.TrimSpace(a.hotkeyCondition.Peek())
+	action := strings.TrimSpace(a.hotkeyAction.Peek())
+	release := strings.TrimSpace(a.hotkeyRelease.Peek())
+	if cond == "" || action == "" {
+		a.notice.Set(tr("Enter both a hotkey condition and an action."))
+		return
+	}
+	line := cond + "=" + action
+	if release != "" {
+		line += ";" + release
+	}
+	if _, err := parseHotkeyRule(line); err != nil {
+		a.notice.Set(err.Error())
+		return
+	}
+	lines := append([]string(nil), a.hotkeyLines.Peek()...)
+	for _, existing := range lines {
+		if strings.EqualFold(strings.TrimSpace(existing), strings.TrimSpace(line)) {
+			a.notice.Set(tr("That hotkey already exists."))
+			return
+		}
+	}
+	lines = append(lines, line)
+	if err := a.syncHotkeysToConfig(lines); err != nil {
+		a.notice.Set(err.Error())
+		return
+	}
+	a.hotkeyLines.Set(lines)
+	a.hotkeyAction.Set("")
+	a.hotkeyRelease.Set("")
+	a.notice.Set(tr("Hotkey added."))
+}
+
+func (a *App) removeHotkey(line string) {
+	lines := append([]string(nil), a.hotkeyLines.Peek()...)
+	out := lines[:0]
+	for _, l := range lines {
+		if !strings.EqualFold(strings.TrimSpace(l), strings.TrimSpace(line)) {
+			out = append(out, l)
+		}
+	}
+	if err := a.syncHotkeysToConfig(out); err != nil {
+		a.notice.Set(err.Error())
+		return
+	}
+	a.hotkeyLines.Set(out)
+	a.notice.Set(tr("Hotkey removed."))
+}
+
+func (a *App) reloadHotkeysFromConfig() {
+	text := a.serverConfig.Peek()
+	cfg, err := dc.Parse(strings.NewReader(text))
+	if err != nil {
+		a.notice.Set(tr("Server config error: ") + err.Error())
+		return
+	}
+	a.syncHotkeySignalFromText(text)
+	a.notice.Set(fmt.Sprintf(tr("Loaded %d hotkey rule(s)."), len(cfg.Hotkeys)))
+}
+
+func (a *App) saveServerConfig() error {
+	raw := a.serverConfig.Peek()
+	cfg, err := dc.Parse(strings.NewReader(raw))
+	if err != nil {
+		return fmt.Errorf(tr("server config: %w"), err)
+	}
+	text := cfg.Format()
+	if err := a.writeServerConfig(text); err != nil {
+		return err
+	}
+	a.serverConfig.Set(text)
+	a.syncHotkeySignalFromText(text)
+	a.persistHotkeyValues(a.hotkeyLines.Peek())
+	return nil
+}
+
+// saveServerConfigIfNeeded writes the raw server config before starting a server.
+func (a *App) saveServerConfigIfNeeded() error { return a.saveServerConfig() }
+
+// cellIndexFor returns the grid index holding name, or -1.
+func (a *App) cellIndexFor(name string) int {
+	for i := 0; i < a.gridCellCount.Peek() && i < len(a.gridCells); i++ {
+		if strings.EqualFold(a.gridCells[i].Computer.Peek(), name) {
+			return i
+		}
+	}
+	return -1
+}
+
+// clearCell removes the computer from one grid cell.
+func (a *App) clearCell(index int) {
+	if index < 0 || index >= a.gridCellCount.Peek() || index >= len(a.gridCells) {
+		return
+	}
+	name := a.gridCells[index].Computer.Peek()
+	if name == "" {
+		return
+	}
+	a.gridCells[index].Computer.Set("")
+	a.notice.Set(fmt.Sprintf(tr("Removed %s from the grid."), name))
+}
+
+// placeComputerInCell moves or swaps a computer into a grid cell.
+func (a *App) placeComputerInCell(index int, name string) {
+	name = strings.TrimSpace(name)
+	if name == "" || index < 0 || index >= a.gridCellCount.Peek() || index >= len(a.gridCells) {
+		return
+	}
+	src := a.cellIndexFor(name)
+	if src == index {
+		return
+	}
+	occupant := a.gridCells[index].Computer.Peek()
+	if src >= 0 {
+		a.gridCells[src].Computer.Set(occupant)
+	}
+	a.gridCells[index].Computer.Set(name)
+	switch {
+	case src >= 0 && occupant != "":
+		a.notice.Set(fmt.Sprintf(tr("Swapped %s and %s."), name, occupant))
+	case src >= 0:
+		a.notice.Set(fmt.Sprintf(tr("Moved %s to cell %d."), name, index+1))
+	default:
+		a.notice.Set(fmt.Sprintf(tr("Placed %s in cell %d."), name, index+1))
+	}
+}
+
+// unplaceComputer removes a computer from the grid when dropped on the tray.
+func (a *App) unplaceComputer(name string) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return
+	}
+	if i := a.cellIndexFor(name); i >= 0 {
+		a.clearCell(i)
+	}
+}
+
+func (a *App) rebuildGridSignals() {
+	gw, err := parseIntField(tr("Grid width"), a.gridWidth.Peek(), 1, maxGridCols)
+	if err != nil {
+		a.notice.Set(err.Error())
+		return
+	}
+	gh, err := parseIntField(tr("Grid height"), a.gridHeight.Peek(), 1, maxGridRows)
+	if err != nil {
+		a.notice.Set(err.Error())
+		return
+	}
+	// Preserve as many existing assignments as fit in the new dimensions.
+	oldCols := a.gridCols.Peek()
+	oldCells := make([]string, a.gridCellCount.Peek())
+	for i := range oldCells {
+		oldCells[i] = a.gridCells[i].Computer.Peek()
+	}
+	newW, newH := gw, gh
+	if newW > maxGridCols {
+		newW = maxGridCols
+	}
+	if newH > maxGridRows {
+		newH = maxGridRows
+	}
+	for i := 0; i < maxGridCells; i++ {
+		a.gridCells[i].Computer.Set("")
+	}
+	for r := 0; r < newH && r < maxGridRows; r++ {
+		for c := 0; c < newW; c++ {
+			// Copy same column/row when possible.
+			if r*oldCols+c < len(oldCells) {
+				a.gridCells[r*newW+c].Computer.Set(oldCells[r*oldCols+c])
+			}
+		}
+	}
+	// Keep the server computer on the grid.
+	server := strings.TrimSpace(a.computerName.Peek())
+	if server != "" {
+		found := false
+		for i := 0; i < newW*newH; i++ {
+			if a.gridCells[i].Computer.Peek() == server {
+				found = true
+				break
+			}
+		}
+		if !found {
+			for i := 0; i < newW*newH; i++ {
+				if a.gridCells[i].Computer.Peek() == "" {
+					a.gridCells[i].Computer.Set(server)
+					found = true
+					break
+				}
+			}
+			if !found {
+				a.gridCells[0].Computer.Set(server)
+			}
+		}
+	}
+	a.gridCols.Set(newW)
+	a.gridRows.Set(newH)
+	a.gridCellCount.Set(newW * newH)
+	a.notice.Set(fmt.Sprintf(tr("Grid resized to %d × %d."), newW, newH))
+}
+
+func (a *App) applyGridToConfig() {
+	gw, err := parseIntField(tr("Grid width"), a.gridWidth.Peek(), 1, maxGridCols)
+	if err != nil {
+		a.notice.Set(err.Error())
+		return
+	}
+	gh, err := parseIntField(tr("Grid height"), a.gridHeight.Peek(), 1, maxGridRows)
+	if err != nil {
+		a.notice.Set(err.Error())
+		return
+	}
+	if gw != a.gridCols.Peek() || gh != a.gridRows.Peek() {
+		a.rebuildGridSignals()
+	}
+	n := gw * gh
+	v := a.manager.Values
+	v.Set(config.KeyServerGridWidth, strconv.Itoa(gw))
+	v.Set(config.KeyServerGridHeight, strconv.Itoa(gh))
+	v.Set("internalConfig/screens/size", strconv.Itoa(n))
+	for i := 0; i < n; i++ {
+		name := strings.TrimSpace(a.gridCells[i].Computer.Peek())
+		v.Set(fmt.Sprintf("internalConfig/screens/%d/name", i+1), name)
+		if name != "" {
+			v.Set("computer_"+name+"/name", name)
+		}
+	}
+	v.ValuesFixServerCell()
+	if err := a.manager.Save(); err != nil {
+		a.notice.Set(err.Error())
+		return
+	}
+
+	generated, err := dc.Parse(strings.NewReader(v.FormatInternalServerConfig()))
+	if err != nil {
+		a.notice.Set(tr("generated layout is invalid: ") + err.Error())
+		return
+	}
+	var cur *dc.Config
+	cur, err = dc.Parse(strings.NewReader(a.serverConfig.Peek()))
+	if err != nil {
+		cur = dc.New()
+		for _, line := range a.hotkeyLines.Peek() {
+			if h, e := parseHotkeyRule(line); e == nil {
+				cur.Hotkeys = append(cur.Hotkeys, h)
+			}
+		}
+	}
+	cur.Computers = generated.Computers
+	cur.Aliases = generated.Aliases
+	cur.Links = generated.Links
+	text := cur.Format()
+	a.serverConfig.Set(text)
+	if err := a.writeServerConfig(text); err != nil {
+		a.notice.Set(err.Error())
+		return
+	}
+	a.syncHotkeySignalFromText(text)
+	a.rebuildComputers()
+	a.notice.Set(tr("Screen layout written to the server configuration. Restart the server to apply it."))
+}
+
+func (a *App) addComputer() {
+	name := strings.TrimSpace(a.newComputer.Peek())
+	if name == "" {
+		a.notice.Set(tr("Enter a computer name first."))
+		return
+	}
+	if !dc.ValidName(name) {
+		a.notice.Set(tr("Computer names may contain letters, digits, dots, underscores and interior hyphens."))
+		return
+	}
+	for _, n := range a.computers.Peek() {
+		if strings.EqualFold(n, name) {
+			a.notice.Set(tr("That computer already exists."))
+			return
+		}
+	}
+	a.manager.Values.Set("computer_"+name+"/name", name)
+	_ = a.manager.Save()
+	a.newComputer.Set("")
+	a.rebuildComputers()
+	a.notice.Set(fmt.Sprintf(tr("Added computer %s."), name))
+}
+
+func (a *App) removeComputer(name string) {
+	if strings.EqualFold(name, a.computerName.Peek()) {
+		a.notice.Set(tr("The server computer cannot be removed. Change the computer name first."))
+		return
+	}
+	for _, prefix := range []string{"computer_" + name + "/"} {
+		for _, k := range a.manager.Values.KeysWithPrefix(prefix) {
+			a.manager.Values.Remove(k)
+		}
+	}
+	for i := 0; i < a.gridCellCount.Peek() && i < len(a.gridCells); i++ {
+		if strings.EqualFold(a.gridCells[i].Computer.Peek(), name) {
+			a.gridCells[i].Computer.Set("")
+		}
+	}
+	_ = a.manager.Save()
+	a.rebuildComputers()
+	a.notice.Set(fmt.Sprintf(tr("Removed computer %s."), name))
+}
+
+func (a *App) setServerComputer(name string) {
+	a.computerName.Set(name)
+	a.rebuildComputers()
+	a.notice.Set(fmt.Sprintf(tr("%s will be the server computer after saving settings."), name))
+}
+
+// ---- core lifecycle ----
+
+func (a *App) currentWindow() *mygo.Window {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.win
+}
+
+func (a *App) runOnUI(fn func()) {
+	w := a.currentWindow()
+	if w == nil || w.IsDestroyed() {
+		return
+	}
+	w.Update(fn)
+}
+
+func (a *App) acquirePower() {
+	v := a.manager.Values
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.keepAwake == nil {
+		a.keepAwake = mygo.Power.KeepRunning("Lan Mouse core is running")
+	}
+	if a.awake == nil && v.BoolDefaulted(config.KeyCorePreventSleep) {
+		a.awake = mygo.Power.KeepAwake("Lan Mouse mouse and keyboard sharing", false)
+	}
+}
+
+func (a *App) releasePower() {
+	a.mu.Lock()
+	awake, keep := a.awake, a.keepAwake
+	a.awake, a.keepAwake = nil, nil
+	a.mu.Unlock()
+	if awake != nil {
+		awake()
+	}
+	if keep != nil {
+		keep()
+	}
+}
+
+// startFromUI is called from buttons, menus and the tray on the main thread.
+func (a *App) startFromUI(mode string) {
+	if a.busy.Swap(true) {
+		return
+	}
+	a.mode.Set(normalizeMode(mode))
+	if err := a.applySettingsFromSignals(); err != nil {
+		a.busy.Store(false)
+		a.showError(tr("Invalid settings"), err)
+		return
+	}
+	if mode == "server" {
+		if err := a.saveServerConfigIfNeeded(); err != nil {
+			a.busy.Store(false)
+			a.showError(tr("Invalid server configuration"), err)
+			return
+		}
+	}
+	a.runOnUI(func() { a.notice.Set(tr("Starting ") + tr(titleWord(mode)) + "…") })
+	go a.startCoreMode(mode)
+}
+
+func (a *App) startCoreMode(mode string) {
+	defer a.busy.Store(false)
+	a.stopCore()
+	core, err := app.Start(app.Options{
+		Mode: app.Mode(mode), SettingsFile: a.settingsFile, MultiInstance: true, Log: a.log, TrustPrompt: a.confirmPeer,
+	})
+	if err != nil {
+		a.log.Error("core failed to start", "mode", mode, "error", err)
+		a.runOnUI(func() { a.notice.Set(tr("Core failed to start: ") + err.Error()) })
+		a.showError(tr("Could not start Lan Mouse core"), err)
+		a.refreshSnapshot()
+		a.pushSnapshot()
+		return
+	}
+	a.mu.Lock()
+	a.core = core
+	a.mu.Unlock()
+	a.acquirePower()
+	a.log.Info("core started", "mode", mode)
+	a.notify("Lan Mouse", fmt.Sprintf(tr("%s started"), tr(titleWord(mode))))
+	a.refreshSnapshot()
+	a.pushSnapshot()
+}
+
+// stopFromUI stops the core from a button, menu or tray callback.
+func (a *App) stopFromUI() {
+	if a.busy.Swap(true) {
+		return
+	}
+	go func() {
+		defer a.busy.Store(false)
+		a.stopCore()
+		a.log.Info("core stopped")
+		a.refreshSnapshot()
+		a.pushSnapshot()
+	}()
+}
+
+func (a *App) stopCore() {
+	a.mu.Lock()
+	core := a.core
+	a.core = nil
+	if core != nil {
+		core.Stop()
+	}
+	a.mu.Unlock()
+	a.releasePower()
+}
+
+func (a *App) coreRunning() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.core != nil
+}
+
+// Shutdown stops the core and releases desktop resources.
+func (a *App) Shutdown() {
+	a.doneOnce.Do(func() {
+		a.quitting = true
+		close(a.done)
+		a.stopCore()
+		a.mu.Lock()
+		tray := a.tray
+		a.tray = nil
+		a.mu.Unlock()
+		if tray != nil {
+			tray.Destroy()
+		}
+		mygo.GlobalShortcut.UnregisterAll()
+		_ = a.log.Close()
+	})
+}
+
+func (a *App) showError(title string, err error) {
+	if err == nil {
+		return
+	}
+	a.log.Error(title, "error", err)
+	if mygo.App.IsReady() {
+		go func() { mygo.Dialog.Error(title, err.Error()) }()
+	}
+}
+
+func (a *App) notify(title, body string) {
+	if !mygo.NotificationsSupported() {
+		return
+	}
+	n := mygo.NewNotification(mygo.NotificationOptions{ID: "lan-mouse-status", Title: title, Body: body, Silent: true})
+	if err := n.Show(); err != nil {
+		a.log.Debug("notification failed", "error", err)
+	}
+}
+
+// ---- status snapshots ----
+
+func (a *App) computeSnapshot() snapshot {
+	a.mu.Lock()
+	core := a.core
+	var st app.Status
+	if core != nil {
+		st = core.Status()
+	}
+	a.mu.Unlock()
+	s := snapshot{running: st.Running, logs: a.logBuf.String()}
+	remote := strings.TrimSpace(a.manager.Values.GetDefaulted(config.KeyClientRemoteHost))
+	port := a.manager.Values.GetDefaulted(config.KeyCorePort)
+	if !st.Running {
+		s.status = tr("Stopped")
+		s.detail = tr("Core is not running.")
+		s.clients = tr("No clients connected.")
+		s.active = "—"
+		return s
+	}
+	if st.Mode == app.ModeServer {
+		s.status = tr("Server running")
+		addr := st.Address
+		if addr == "" {
+			addr = ":" + port
+		}
+		s.detail = fmt.Sprintf(tr("Listening on %s · protocol v%d.%d · %s"), addr, protocol.MajorVersion, protocol.MinorVersion, version.Version)
+		if len(st.Clients) == 0 {
+			s.clients = tr("No clients connected.")
+		} else {
+			s.clients = strings.Join(st.Clients, ", ")
+		}
+		s.active = st.Active
+		if s.active == "" {
+			s.active = a.manager.Values.GetDefaulted(config.KeyCoreComputerName)
+		}
+		if s.active == "" {
+			s.active = "—"
+		}
+	} else {
+		s.clients = tr("Client mode — input is forwarded from the server.")
+		s.active = "—"
+		if st.Connected {
+			s.status = tr("Client connected")
+			s.detail = fmt.Sprintf(tr("Connected to %s:%s · protocol v1.%d"), remote, port, st.ProtocolMinor)
+		} else {
+			s.status = tr("Client connecting")
+			s.detail = fmt.Sprintf(tr("Trying to reach %s:%s…"), remote, port)
+		}
+	}
+	return s
+}
+
+func (a *App) refreshSnapshot() {
+	s := a.computeSnapshot()
+	a.snapMu.Lock()
+	a.snap = s
+	a.snapMu.Unlock()
+	a.mu.Lock()
+	tray := a.tray
+	a.mu.Unlock()
+	if tray != nil {
+		tray.SetToolTip("Lan Mouse — " + s.status)
+	}
+}
+
+func (a *App) applySnapshot(s snapshot) {
+	a.running.Set(s.running)
+	a.status.Set(s.status)
+	a.statusDetail.Set(s.detail)
+	a.clientsText.Set(s.clients)
+	a.activeText.Set(s.active)
+	a.logText.Set(s.logs)
+}
+
+func (a *App) pushSnapshot() {
+	w := a.currentWindow()
+	if w == nil || w.IsDestroyed() {
+		return
+	}
+	a.snapMu.Lock()
+	s := a.snap
+	a.snapMu.Unlock()
+	w.Update(func() { a.applySnapshot(s) })
+}
+
+func (a *App) pollLoop() {
+	t := time.NewTicker(350 * time.Millisecond)
+	defer t.Stop()
+	for {
+		select {
+		case <-a.done:
+			return
+		case <-t.C:
+			a.refreshSnapshot()
+			a.pushSnapshot()
+		}
+	}
+}
+
+// confirmPeer asks the user to pin a previously unseen TLS fingerprint.
+func (a *App) confirmPeer(fp string) bool {
+	a.log.Info("new peer TLS fingerprint", "fingerprint", fp)
+	if !mygo.App.IsReady() {
+		return true
+	}
+	res, err := mygo.Dialog.Message(mygo.MessageOptions{
+		Type: mygo.MessageQuestion, Title: tr("Trust this peer?"),
+		Message: tr("A peer presented a new TLS certificate fingerprint."),
+		Detail:  tr("Compare this fingerprint with the other computer before trusting it:\n\n") + secure.FormatFingerprintColumns(fp),
+		Buttons: []string{tr("Reject"), tr("Trust")}, DefaultButton: 1, CancelButton: 0, DestructiveButtons: []int{0},
+	})
+	return err == nil && res.Button == 1
+}
+
+// Version returns the banner shown in the About dialog and Overview card.
+func Version() string {
+	return version.Name + " v" + version.Version + " · " + tr("designed for wire protocol v1.8")
+}
+
+// SettingsFile returns the resolved settings path for display in the UI.
+func (a *App) SettingsFile() string { return a.manager.SettingsPath() }

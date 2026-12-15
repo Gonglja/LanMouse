@@ -1,0 +1,83 @@
+# Lan Mouse
+
+一个独立的 Go 实现，实现了鼠标/键盘共享通信协议，并提供基于
+[MyGO](https://github.com/egoist/mygo)（`github.com/egoist/mygo`）的原生桌面管理界面。
+
+## 已实现功能
+
+- 通信协议 **1.0 到 1.8**：分包帧格式、hello 协商、输入消息、各版本专用的
+  按键/滚轮格式、剪贴板分块、保活、查询/信息协商以及错误回复。
+- 主控/服务端模式：TCP 监听、按配置名称或别名准入客户端、屏幕边缘路由、
+  键鼠/滚轮转发、剪贴板所有权与广播、多客户端跟踪、协议选项负载。
+- 从属/客户端模式：自动连接与重试、多主机故障切换、TLS 对端认证、输入合成、
+  相对/绝对鼠标移动、滚轮缩放/反转、剪贴板收发、服务端布局同步。
+- Lan Mouse INI 设置兼容：便携模式解析、状态文件、电脑命名、TLS 自签名身份生成、
+  SHA-256 指纹与指纹数据库。
+- Lan Mouse 服务端配置（`section: links`、`section: options`）：区间式链接、
+  别名、合法性校验、重叠拒绝以及格式化输出。- 面向 core 与 daemon 的换行分隔本地 IPC，包括命令处理、日志级别/配置更新
+  以及进程监督控制。
+- 命令行工具：`lan-mouse-core`、`lan-mouse-daemon`、`lan-mouse-gui`、`lan-mouse`。
+- 原生 MyGO 桌面管理界面：托盘集成、全局快捷键、启停控制、电脑/布局管理、
+  设置、日志以及对端信任提示。
+
+## 布局辅助
+
+屏幕路由辅助函数（`Neighbor`、`MapEdgePosition`、`MapPosition`、
+`ScaleScroll`、`SetScrollScale`、`ClassifyMessage`）位于
+`internal/layout/layout.go`，均为纯 Go 代码。
+
+## 构建
+
+```powershell
+go build ./...
+go test ./...
+go build -o bin/lan-mouse-core.exe ./cmd/lan-mouse-core
+go build -o bin/lan-mouse-daemon.exe ./cmd/lan-mouse-daemon
+go build -ldflags="-H=windowsgui" -o bin/lan-mouse-gui.exe ./cmd/lan-mouse-gui
+go build -o bin/lan-mouse.exe ./cmd/lan-mouse
+```
+
+## 运行
+
+服务端：
+
+```powershell
+./bin/lan-mouse-core.exe server --settings C:\path\to\lan-mouse.conf
+```
+
+客户端：
+
+```powershell
+./bin/lan-mouse-core.exe client --settings C:\path\to\lan-mouse.conf
+```
+
+管理界面（原生桌面窗口）：
+
+```powershell
+./bin/lan-mouse-gui.exe
+```
+
+`lan-mouse-core` 读取 Lan Mouse 标准设置位置。Windows 下为
+`%APPDATA%\LanMouse\lan-mouse.conf`，生成的服务器配置位于
+`C:\ProgramData\LanMouse\server.conf`（除非启用了外部配置）。
+协议默认端口为 **24800**。
+
+## 平台支持
+
+协议、服务端/客户端核心、配置、IPC、TLS 与界面均为跨平台实现。
+
+- **Windows：** 原生 Win32 键鼠注入、底层输入钩子、Unicode 剪贴板、DPI 无关的绝对光标定位。
+- **Linux (X11)：** 通过 xdotool 进行输入合成，通过 xclip 集成剪贴板。
+- **Linux (Wayland)：** 支持 wl-paste/wl-copy 剪贴板。
+- **macOS：** 原生光标移动与 pbcopy/pbpaste 剪贴板支持。
+- **其他目标：** 提供空操作后端，保证网络/协议核心仍可测试。
+
+所有后端都实现 `internal/input.Backend`，因此可以在不改动协议层的前提下
+添加额外的 portal 或原生 API。
+
+## 说明
+
+本项目依据公开文档的通信协议和互操作测试独立实现，不包含任何其他项目的
+源代码。
+
+第三方依赖的许可文本见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

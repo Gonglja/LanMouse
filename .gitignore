@@ -1,0 +1,5 @@
+/bin/
+/tmp-e2e/
+*.exe
+*.test
+.DS_Store

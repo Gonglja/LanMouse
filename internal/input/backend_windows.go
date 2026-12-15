@@ -1,0 +1,353 @@
+//go:build windows
+
+package input
+
+import (
+	"fmt"
+	"image"
+	"sync"
+	"sync/atomic"
+	"time"
+	"syscall"
+	"unsafe"
+)
+
+var (
+	user32 = syscall.NewLazyDLL("user32.dll")
+	kernel32 = syscall.NewLazyDLL("kernel32.dll")
+
+	procGetSystemMetrics = user32.NewProc("GetSystemMetrics")
+	procGetCursorPos = user32.NewProc("GetCursorPos")
+	procSetCursorPos = user32.NewProc("SetCursorPos")
+	procSendInput = user32.NewProc("SendInput")
+	procOpenClipboard = user32.NewProc("OpenClipboard")
+	procCloseClipboard = user32.NewProc("CloseClipboard")
+	procEmptyClipboard = user32.NewProc("EmptyClipboard")
+	procGetClipboardData = user32.NewProc("GetClipboardData")
+	procSetClipboardData = user32.NewProc("SetClipboardData")
+	procIsClipboardFormatAvailable = user32.NewProc("IsClipboardFormatAvailable")
+	procGetClipboardSequenceNumber = user32.NewProc("GetClipboardSequenceNumber")
+	procGlobalAlloc = kernel32.NewProc("GlobalAlloc")
+	procGlobalLock = kernel32.NewProc("GlobalLock")
+	procGlobalUnlock = kernel32.NewProc("GlobalUnlock")
+	procGlobalFree = kernel32.NewProc("GlobalFree")
+)
+
+const (
+	inputMouse = 0
+	inputKeyboard = 1
+	keyEventKeyUp = 0x0002
+	mouseEventMove = 0x0001
+	mouseEventLeftDown = 0x0002
+	mouseEventLeftUp = 0x0004
+	mouseEventRightDown = 0x0008
+	mouseEventRightUp = 0x0010
+	mouseEventMiddleDown = 0x0020
+	mouseEventMiddleUp = 0x0040
+	mouseEventWheel = 0x0800
+	mouseEventHWheel = 0x1000
+	cfUnicodeText = 13
+	gmemMoveable = 0x0002
+)
+
+type point struct{ X, Y int32 }
+type mouseInput struct { DX, DY int32; MouseData uint32; Flags uint32; Time uint32; ExtraInfo uintptr }
+type keyInput struct { Vk, Scan uint16; Flags uint32; Time uint32; ExtraInfo uintptr }
+
+// winInput mirrors Win32 INPUT: a type tag followed by a union sized by its
+// largest member (MOUSEINPUT). The mouse member defines the union alignment and
+// size, so the struct matches sizeof(INPUT) on both 32- and 64-bit Windows.
+type winInput struct {
+	Type  uint32
+	Mouse mouseInput
+}
+
+// WindowsBackend implements input.Backend using Win32 APIs.
+type WindowsBackend struct {
+	events chan Event
+	clipboard chan uint32
+	mu sync.Mutex
+	entered atomic.Bool
+	stop chan struct{}
+	stopOnce sync.Once
+	lastSeq uint32
+	heldMu sync.Mutex
+	heldMods uint16
+	pressed map[uint16]bool
+	// suppress is set while remote input controls this desktop.
+	suppress atomic.Bool
+	// hook state for relative mouse capture (guarded by hookMu).
+	hookMu sync.Mutex
+	haveLastPt bool
+	lastPt point
+	synthX, synthY int
+	// modifier state observed from the low-level keyboard hook (hookMu).
+	modMask uint16
+}
+
+// newWindowsBackend creates the Windows input backend.
+func newWindowsBackend() *WindowsBackend { return &WindowsBackend{events: make(chan Event, 512), clipboard: make(chan uint32, 16), stop: make(chan struct{}), pressed: map[uint16]bool{}} }
+
+func (b *WindowsBackend) Start() error {
+	if err := b.installHooks(); err != nil { return err }
+	go b.pollClipboard()
+	return nil
+}
+func (b *WindowsBackend) Stop() error {
+	b.stopOnce.Do(func() {
+		_ = b.ReleaseAllKeys()
+		close(b.stop)
+		b.stopHookThread()
+	})
+	return nil
+}
+func (b *WindowsBackend) Shape() image.Rectangle { w, _, _ := procGetSystemMetrics.Call(0); h, _, _ := procGetSystemMetrics.Call(1); return image.Rect(0, 0, int(w), int(h)) }
+func (b *WindowsBackend) CursorPos() (int, int) { var p point; procGetCursorPos.Call(uintptr(unsafe.Pointer(&p))); return int(p.X), int(p.Y) }
+func (b *WindowsBackend) MoveCursor(x, y int) error { r, _, e := procSetCursorPos.Call(uintptr(x), uintptr(y)); if r == 0 { return e }; return nil }
+
+func (b *WindowsBackend) sendMouse(flags, data uint32) error {
+	in := winInput{Type: inputMouse}
+	in.Mouse.Flags = flags
+	in.Mouse.MouseData = data
+	r, _, e := procSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
+	if r == 0 { return e }
+	return nil
+}
+func (b *WindowsBackend) MoveRelative(dx, dy int) error {
+	in := winInput{Type: inputMouse}
+	in.Mouse.Flags = mouseEventMove
+	in.Mouse.DX, in.Mouse.DY = int32(dx), int32(dy)
+	r, _, e := procSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
+	if r == 0 { return e }
+	return nil
+}
+func (b *WindowsBackend) MouseDown(btn MouseButton) error {
+	switch btn { case 1: return b.sendMouse(mouseEventLeftDown, 0); case 2: return b.sendMouse(mouseEventMiddleDown, 0); case 3: return b.sendMouse(mouseEventRightDown, 0) }
+	return fmt.Errorf("unsupported mouse button %d", btn)
+}
+func (b *WindowsBackend) MouseUp(btn MouseButton) error {
+	switch btn { case 1: return b.sendMouse(mouseEventLeftUp, 0); case 2: return b.sendMouse(mouseEventMiddleUp, 0); case 3: return b.sendMouse(mouseEventRightUp, 0) }
+	return fmt.Errorf("unsupported mouse button %d", btn)
+}
+func (b *WindowsBackend) Wheel(dx, dy int) error {
+	// Protocol wheel deltas use Windows units of 120 per notch.
+	if dy != 0 { _ = b.sendMouse(mouseEventWheel, uint32(int32(dy))) }
+	if dx != 0 { _ = b.sendMouse(mouseEventHWheel, uint32(int32(dx))) }
+	return nil
+}
+
+func (b *WindowsBackend) keyInput(vk, scan uint16, up bool) error {
+	in := winInput{Type: inputKeyboard}
+	k := (*keyInput)(unsafe.Pointer(&in.Mouse))
+	k.Vk, k.Scan = vk, scan
+	if up { k.Flags = keyEventKeyUp }
+	r, _, e := procSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
+	if r == 0 { return e }
+	return nil
+}
+const (
+	modShift = 0x0001
+	modCtrl  = 0x0002
+	modAlt   = 0x0004
+	modMeta  = 0x0010
+	modAltGr = 0x0020
+)
+
+func (b *WindowsBackend) syncModifiers(mask uint16) {
+	b.heldMu.Lock()
+	defer b.heldMu.Unlock()
+	// Press modifiers required by the event first.
+	want := mask & (modShift | modCtrl | modAlt | modMeta)
+	for bit, vk := range map[uint16]uint16{modShift: 0xA0, modCtrl: 0xA2, modAlt: 0xA4, modMeta: 0x5B} {
+		if want&bit != 0 && b.heldMods&bit == 0 {
+			_ = b.keyInput(vk, 0, false)
+			b.heldMods |= bit
+		}
+	}
+	// Release modifiers that are no longer held.
+	for bit, vk := range map[uint16]uint16{modShift: 0xA0, modCtrl: 0xA2, modAlt: 0xA4, modMeta: 0x5B} {
+		if want&bit == 0 && b.heldMods&bit != 0 {
+			_ = b.keyInput(vk, 0, true)
+			b.heldMods &^= bit
+		}
+	}
+}
+
+func (b *WindowsBackend) SynthesizeKey(ev KeyEvent) error {
+	vk, scan := keyIDToVK(ev.KeyID)
+	if vk == 0 { return nil }
+	b.syncModifiers(ev.Mask)
+	up := ev.KeyUp
+	if err := b.keyInput(vk, scan, up); err != nil { return err }
+	b.heldMu.Lock()
+	if up { delete(b.pressed, vk) } else { b.pressed[vk] = true }
+	b.heldMu.Unlock()
+	return nil
+}
+
+func (b *WindowsBackend) ReleaseAllKeys() error {
+	b.heldMu.Lock()
+	pressed := make([]uint16, 0, len(b.pressed))
+	for vk := range b.pressed { pressed = append(pressed, vk) }
+	mods := b.heldMods
+	b.pressed = map[uint16]bool{}
+	b.heldMods = 0
+	b.heldMu.Unlock()
+	var first error
+	for _, vk := range pressed { if err := b.keyInput(vk, 0, true); err != nil && first == nil { first = err } }
+	for bit, vk := range map[uint16]uint16{modShift: 0xA0, modCtrl: 0xA2, modAlt: 0xA4, modMeta: 0x5B} {
+		if mods&bit != 0 { if err := b.keyInput(vk, 0, true); err != nil && first == nil { first = err } }
+	}
+	return first
+}
+
+func (b *WindowsBackend) ActiveModifiers() uint16 { b.heldMu.Lock(); defer b.heldMu.Unlock(); return b.heldMods }
+func (b *WindowsBackend) ToggleMask() uint16 { return 0 }
+
+func (b *WindowsBackend) openClipboard() error {
+	var last error
+	for i := 0; i < 10; i++ {
+		if r, _, e := procOpenClipboard.Call(0); r != 0 { return nil } else { last = e }
+		time.Sleep(10 * time.Millisecond)
+	}
+	if last == nil { last = fmt.Errorf("OpenClipboard failed") }
+	return last
+}
+
+func (b *WindowsBackend) Clipboard(format uint32) ([]byte, error) {
+	if format != FormatText { return nil, ErrUnsupported }
+	if r, _, _ := procIsClipboardFormatAvailable.Call(cfUnicodeText); r == 0 { return nil, nil }
+	if err := b.openClipboard(); err != nil { return nil, err }
+	defer procCloseClipboard.Call()
+	h, _, _ := procGetClipboardData.Call(cfUnicodeText)
+	if h == 0 { return nil, nil }
+	p, _, _ := procGlobalLock.Call(h)
+	if p == 0 { return nil, fmt.Errorf("GlobalLock failed") }
+	defer procGlobalUnlock.Call(h)
+	n := 0
+	for {
+		ch := *(*uint16)(unsafe.Pointer(p + uintptr(n)*2))
+		if ch == 0 || n >= 1<<20 { break }
+		n++
+	}
+	text := syscall.UTF16ToString(unsafe.Slice((*uint16)(unsafe.Pointer(p)), n))
+	return []byte(text), nil
+}
+func (b *WindowsBackend) SetClipboard(format uint32, data []byte) error {
+	if format != FormatText { return ErrUnsupported }
+	utf16 := syscall.StringToUTF16(string(data))
+	size := len(utf16)*2
+	h, _, _ := procGlobalAlloc.Call(gmemMoveable, uintptr(size))
+	if h == 0 { return fmt.Errorf("GlobalAlloc failed") }
+	p, _, _ := procGlobalLock.Call(h)
+	if p == 0 { procGlobalFree.Call(h); return fmt.Errorf("GlobalLock failed") }
+	dst := unsafe.Slice((*uint16)(unsafe.Pointer(p)), len(utf16)); copy(dst, utf16)
+	procGlobalUnlock.Call(h)
+	if err := b.openClipboard(); err != nil { procGlobalFree.Call(h); return err }
+	defer procCloseClipboard.Call()
+	procEmptyClipboard.Call()
+	if r, _, e := procSetClipboardData.Call(cfUnicodeText, h); r == 0 {
+		// Ownership stays with us when SetClipboardData fails.
+		procGlobalFree.Call(h)
+		return e
+	}
+	return nil
+}
+func (b *WindowsBackend) ClipboardChanged() <-chan uint32 { return b.clipboard }
+func (b *WindowsBackend) InputEvents() <-chan Event { return b.events }
+func (b *WindowsBackend) Enter(uint16) error { b.entered.Store(true); return nil }
+func (b *WindowsBackend) Leave() error { b.entered.Store(false); return nil }
+
+func (b *WindowsBackend) pollClipboard() {
+	if seq, _, _ := procGetClipboardSequenceNumber.Call(); seq != 0 { b.lastSeq = uint32(seq) }
+	t := time.NewTicker(250 * time.Millisecond); defer t.Stop()
+	for { select { case <-b.stop: return; case <-t.C: seq, _, _ := procGetClipboardSequenceNumber.Call(); if uint32(seq) != b.lastSeq { b.lastSeq = uint32(seq); select { case b.clipboard <- 0: default: } } } }
+}
+
+// SuppressLocal swallows local physical input while a remote computer is active.
+func (b *WindowsBackend) SuppressLocal(v bool) {
+	b.suppress.Store(v)
+	b.hookMu.Lock()
+	b.haveLastPt = false
+	if v {
+		r := b.Shape()
+		c := centerPoint(r)
+		b.lastPt = c
+		b.haveLastPt = true
+		b.synthX, b.synthY = 0, 0
+		procSetCursorPos.Call(uintptr(c.X), uintptr(c.Y))
+	}
+	b.hookMu.Unlock()
+}
+
+func centerPoint(r image.Rectangle) point {
+	return point{X: int32(r.Min.X + r.Dx()/2), Y: int32(r.Min.Y + r.Dy()/2)}
+}
+
+func keyIDToVK(id uint32) (uint16, uint16) {
+	switch id {
+	case 0xEF08: return 0x08, 0
+	case 0xEF09: return 0x09, 0
+	case 0xEF0D: return 0x0D, 0
+	case 0xEF1B: return 0x1B, 0
+	case 0xEF13: return 0x13, 0
+	case 0xEF61: return 0x2C, 0
+	case 0xEF67: return 0x5D, 0
+	case 0xEF60: return 0x2D, 0
+	case 0xEF50: return 0x24, 0
+	case 0xEF51: return 0x25, 0
+	case 0xEF52: return 0x26, 0
+	case 0xEF53: return 0x27, 0
+	case 0xEF54: return 0x28, 0
+	case 0xEF55: return 0x21, 0
+	case 0xEF56: return 0x22, 0
+	case 0xEF57: return 0x23, 0
+	case 0xEF63: return 0x2D, 0
+	case 0xEFFF: return 0x2E, 0
+	case 0xEFE1: return 0xA0, 0
+	case 0xEFE2: return 0xA1, 0
+	case 0xEFE3: return 0xA2, 0
+	case 0xEFE4: return 0xA3, 0
+	case 0xEFE7: return 0x5B, 0
+	case 0xEFE8: return 0x5C, 0
+	case 0xEFE9: return 0xA4, 0
+	case 0xEFEA: return 0xA5, 0
+	case 0xEFEB: return 0x5B, 0
+	case 0xEFEC: return 0x5C, 0
+	case 0xEFE5: return 0x14, 0
+	case 0xEF7F: return 0x90, 0
+	case 0xEF14: return 0x91, 0
+	}
+	if id >= 0xEFBE && id <= 0xEFE0 { return uint16(0x70 + (id - 0xEFBE)), 0 }
+	if id >= 0xEFB0 && id <= 0xEFB9 { return uint16(0x60 + (id - 0xEFB0)), 0 }
+	if id >= 0xEFAA && id <= 0xEFAF { return uint16(0x6A + (id - 0xEFAA)), 0 }
+	if id == 0xEF8D { return 0x0D, 0 }
+	if id >= 0x61 && id <= 0x7A { return uint16(id - 0x20), 0 }
+	if id >= 0x41 && id <= 0x5A { return uint16(id), 0 }
+	if id >= 0x30 && id <= 0x39 { return uint16(id), 0 }
+	switch id {
+	case ' ': return 0x20, 0
+	case '!': return 0x31, 0
+	case '\'', '"': return 0xDE, 0
+	case '#': return 0x33, 0
+	case '$': return 0x34, 0
+	case '%': return 0x35, 0
+	case '&': return 0x37, 0
+	case '(': return 0x39, 0
+	case ')': return 0x30, 0
+	case '*': return 0x38, 0
+	case '+', '=': return 0xBB, 0
+	case ',', '<': return 0xBC, 0
+	case '-', '_': return 0xBD, 0
+	case '.', '>': return 0xBE, 0
+	case '/', '?': return 0xBF, 0
+	case ';', ':': return 0xBA, 0
+	case '@': return 0x32, 0
+	case '[': return 0xDB, 0
+	case '\\', '|': return 0xDC, 0
+	case ']': return 0xDD, 0
+	case '^': return 0x36, 0
+	case '`', '~': return 0xC0, 0
+	}
+	return 0, 0
+}
