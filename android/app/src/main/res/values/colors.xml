@@ -21,7 +21,7 @@
     <color name="state_ok_end">#0B7A55</color>
     <color name="state_danger_start">#EF4444</color>
     <color name="state_danger_end">#B91C1C</color>
-    <color name="dot_neutral">#99FFFFFF</color>
+    <color name="dot_neutral">#64748B</color>
     <color name="dot_warn">#FDE68A</color>
     <color name="dot_ok">#A7F3D0</color>
     <color name="dot_danger">#FECACA</color>
@@ -45,4 +45,5 @@
     <color name="glow_primary">#8034D399</color>
     <color name="glow_secondary">#66A7F3D0</color>
     <color name="sheet_scrim">#26000000</color>
+    <color name="chip_neutral_bg">#140E9F6E</color>
 </resources>

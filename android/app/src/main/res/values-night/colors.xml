@@ -32,4 +32,6 @@
     <color name="glow_primary">#990E9F6E</color>
     <color name="glow_secondary">#800B7A55</color>
     <color name="sheet_scrim">#4D000000</color>
+    <color name="dot_neutral">#99FFFFFF</color>
+    <color name="chip_neutral_bg">#2EFFFFFF</color>
 </resources>

@@ -29,6 +29,7 @@ class MainActivity : Activity() {
     private lateinit var statusDot: View
     private lateinit var statusTitle: TextView
     private lateinit var statusSubtitle: TextView
+    private lateinit var protocolChip: TextView
     private lateinit var connectButton: TextView
     private lateinit var resetButton: TextView
     private lateinit var accessibilityCard: LinearLayout
@@ -90,6 +91,7 @@ class MainActivity : Activity() {
         statusDot = findViewById(R.id.statusDot)
         statusTitle = findViewById(R.id.statusTitle)
         statusSubtitle = findViewById(R.id.statusSubtitle)
+        protocolChip = findViewById(R.id.protocolChip)
         connectButton = findViewById(R.id.connectButton)
         resetButton = findViewById(R.id.resetButton)
         accessibilityCard = findViewById(R.id.accessibilityCard)
@@ -212,21 +214,36 @@ class MainActivity : Activity() {
         val enabled = MouseAccessibilityService.isEnabled(this)
         val visual = statusVisual(state)
 
+        val neutral = visual.category == VisualCategory.NEUTRAL
         statusCard.setBackgroundResource(statusBackground(visual.category))
         statusDot.backgroundTintList =
             ColorStateList.valueOf(getColor(dotColor(visual.category)))
         statusTitle.text = visual.title
+        statusTitle.setTextColor(getColor(if (neutral) R.color.text_primary else R.color.on_state_primary))
         statusSubtitle.text = if (detail.isNotBlank()) detail else visual.defaultSubtitle
+        statusSubtitle.setTextColor(getColor(if (neutral) R.color.text_secondary else R.color.on_state_secondary))
+        protocolChip.setBackgroundResource(
+            if (neutral) R.drawable.bg_chip_neutral else R.drawable.bg_chip
+        )
+        protocolChip.setTextColor(getColor(if (neutral) R.color.accent_text else R.color.on_state_primary))
 
         connectButton.text = getString(
             if (visual.active) R.string.action_disconnect else R.string.action_connect
         )
         connectButton.setBackgroundResource(
-            if (visual.active) R.drawable.bg_button_disconnect else R.drawable.bg_button_connect
+            when {
+                visual.active -> R.drawable.bg_button_disconnect
+                neutral -> R.drawable.bg_button_connect_accent
+                else -> R.drawable.bg_button_connect
+            }
         )
         connectButton.setTextColor(
             getColor(
-                if (visual.active) R.color.button_disconnect_text else R.color.button_connect_text
+                when {
+                    visual.active -> R.color.button_disconnect_text
+                    neutral -> R.color.on_state_primary
+                    else -> R.color.button_connect_text
+                }
             )
         )
         resetButton.visibility =
