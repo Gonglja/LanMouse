@@ -56,3 +56,9 @@ The UI in `internal/gui` is built with `github.com/egoist/mygo`
 global shortcuts). It talks to the core through the same `config`, `app`, and
 `ipc` packages as the CLI tools, so the protocol and server/client core remain
 usable without the GUI.
+
+## Android client
+
+`mobile/` 通过 `gomobile bind` 暴露 `Session`/`Bridge`/`StatusListener`
+给 `android/` Kotlin 工程。Kotlin 的 `MouseAccessibilityService` 实现
+`Bridge` 的触摸、文本与剪贴板回调；`internal/client` 与协议代码保持不变。

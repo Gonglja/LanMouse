@@ -1,10 +1,14 @@
-# Android 客户端 Brainstorming
+# Android 客户端实施
 
-- [x] 1. 探索项目上下文
-- [x] 2. 澄清需求（角色、形态、能力边界）
-- [x] 3. 提出 2-3 个方案及权衡
-- [x] 4. 分节呈现设计并获得确认
-- [x] 5. 写设计文档到 docs/superpowers/specs/
-- [x] 6. 设计自审
-- [x] 7. 用户审阅设计文档
-- [x] 8. 进入 writing-plans（docs/superpowers/plans/2026-12-15-android-client.md）
+- [x] 设计文档：docs/superpowers/specs/2026-12-15-android-client-design.md
+- [x] 实现计划：docs/superpowers/plans/2026-12-15-android-client.md
+- [x] Task 1: 工具链验证与 gomobile 绑定可行性
+- [x] Task 2: client.Options.OnError 回调
+- [x] Task 3: mobile 配置、TLS 与 TOFU 信任
+- [x] Task 4: mobile Android 输入后端
+- [x] Task 5: mobile Session 生命周期与状态
+- [x] Task 6: Android Gradle 工程骨架与构建目标
+- [x] Task 7: Kotlin 纯逻辑单元与测试
+- [x] Task 8: 剪贴板桥、虚拟光标、手势与文本注入
+- [x] Task 9: Bridge 实现、前台服务与单页 UI
+- [x] Task 10: 文档与最终验证

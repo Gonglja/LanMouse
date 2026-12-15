@@ -66,11 +66,11 @@ type Bridge interface {
     MouseDown(button int)
     MouseUp(button int)
     Wheel(dx, dy int)
-    SynthesizeKey(keyID uint32, mask uint16, keyUp, isRepeat bool)
+    SynthesizeKey(keyID, mask int, keyUp, isRepeat bool)
     ReleaseAllKeys()
-    ActiveModifiers() uint16
-    Clipboard(format uint32) []byte
-    SetClipboard(format uint32, data []byte)
+    ActiveModifiers() int
+    Clipboard(format int) []byte
+    SetClipboard(format int, data []byte)
     SetPointerVisible(visible bool)
     Log(message string)
 }
@@ -79,16 +79,9 @@ type StatusListener interface {
     OnStatus(state, detail string)
 }
 
-type Config struct {
-    Host     string
-    Port     int
-    Name     string
-    DataDir  string
-}
-
 func NewSession(bridge Bridge) *Session
 func (s *Session) SetStatusListener(l StatusListener)
-func (s *Session) Start(cfg Config) string   // 空字符串表示成功，否则为错误文本
+func (s *Session) Start(host string, port int, name, dataDir string) string // 空字符串表示成功，否则为错误文本
 func (s *Session) Stop()
 func (s *Session) Status() string
 func (s *Session) NotifyClipboardChanged()
@@ -196,7 +189,8 @@ Makefile            新增 android 目标
 
 - 新增 `Makefile` 目标 `android`：调用 gomobile bind 生成 AAR 并执行 Gradle 构建 APK。
 - 第一步先验证 `gomobile bind` 与 Go 1.27 的兼容性；失败则按同等 API 语义降级为 `-buildmode=c-shared` 生成 `.so` + JNI 封装。
-- 需要 Android SDK、NDK、JDK 与 Gradle；这些工具链配置写入文档。
+- 需要 Android SDK、NDK 与 JDK 17（Gradle 8.14.3 不支持 JDK 25）与 Gradle；构建命令：
+  `ANDROID_HOME=... PATH="$PATH:$(go env GOPATH)/bin" make android`。
 
 ## 测试与验收
 
