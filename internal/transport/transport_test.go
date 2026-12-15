@@ -46,6 +46,8 @@ func echoServer(t *testing.T, ln Listener) {
 			}
 			go func(c net.Conn) {
 				defer c.Close()
+				// The server writes first, mirroring the reference server hello.
+				_, _ = c.Write([]byte("ready"))
 				_, _ = io.Copy(c, c)
 			}(conn)
 		}
@@ -71,10 +73,17 @@ func TestStreamConnEcho(t *testing.T) {
 	if err := conn.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
+	buf := make([]byte, 5)
+	if _, err := io.ReadFull(conn, buf); err != nil {
+		t.Fatal(err)
+	}
+	if string(buf) != "ready" {
+		t.Fatalf("greeting = %q", buf)
+	}
 	if _, err := conn.Write([]byte("ping")); err != nil {
 		t.Fatal(err)
 	}
-	buf := make([]byte, 4)
+	buf = make([]byte, 4)
 	if _, err := io.ReadFull(conn, buf); err != nil {
 		t.Fatal(err)
 	}
@@ -104,6 +113,10 @@ func TestTCPListenerWithTLS(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
+	greeting := make([]byte, 5)
+	if _, err := io.ReadFull(conn, greeting); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := conn.Write([]byte("pong")); err != nil {
 		t.Fatal(err)
 	}

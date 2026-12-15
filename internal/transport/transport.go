@@ -30,8 +30,8 @@ type Listener interface {
 	Close() error
 }
 
-// StreamConn adapts a QUIC connection and its first bidirectional stream to
-// the net.Conn interface expected by the protocol state machines.
+// StreamConn adapts a QUIC connection and one bidirectional stream to the
+// net.Conn interface expected by the protocol state machines.
 type StreamConn struct {
 	Conn   *quic.Conn
 	Stream *quic.Stream
@@ -175,14 +175,17 @@ type quicListener struct {
 	cancel context.CancelFunc
 }
 
+// Accept waits for a QUIC connection and opens the server-initiated
+// bidirectional stream. The server writes the first protocol message, which
+// creates the stream on the wire and unblocks the client's stream accept.
 func (l *quicListener) Accept() (net.Conn, error) {
 	qc, err := l.ln.Accept(l.ctx)
 	if err != nil {
 		return nil, err
 	}
-	stream, err := qc.AcceptStream(l.ctx)
+	stream, err := qc.OpenStreamSync(l.ctx)
 	if err != nil {
-		_ = qc.CloseWithError(0, "stream accept failed")
+		_ = qc.CloseWithError(0, "open stream failed")
 		return nil, err
 	}
 	return &StreamConn{Conn: qc, Stream: stream}, nil
@@ -195,7 +198,8 @@ func (l *quicListener) Close() error {
 	return l.ln.Close()
 }
 
-// DialQUIC connects to addr over QUIC and opens the first bidirectional stream.
+// DialQUIC connects to addr over QUIC and accepts the server-initiated
+// bidirectional stream.
 func DialQUIC(ctx context.Context, addr string, tlsCfg *tls.Config) (net.Conn, error) {
 	if tlsCfg == nil {
 		return nil, errors.New("quic requires a TLS config")
@@ -205,9 +209,9 @@ func DialQUIC(ctx context.Context, addr string, tlsCfg *tls.Config) (net.Conn, e
 	if err != nil {
 		return nil, wrapRejected(err, &rejected)
 	}
-	stream, err := qc.OpenStreamSync(ctx)
+	stream, err := qc.AcceptStream(ctx)
 	if err != nil {
-		_ = qc.CloseWithError(0, "open stream failed")
+		_ = qc.CloseWithError(0, "accept stream failed")
 		return nil, err
 	}
 	return &StreamConn{Conn: qc, Stream: stream}, nil
