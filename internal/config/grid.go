@@ -3,6 +3,7 @@ package config
 import (
 	"strconv"
 
+	"github.com/lan-mouse/lan-mouse/internal/layout"
 	"github.com/lan-mouse/lan-mouse/serverconfig"
 )
 
@@ -120,14 +121,14 @@ func (v *Values) InternalGridToLinks() []serverconfig.Link {
 // FormatInternalServerConfig builds a YAML server config from the internal grid.
 func (v *Values) FormatInternalServerConfig() string {
 	c := serverconfig.New()
-	cells, _, _ := v.ReadInternalGrid()
-	for _, cell := range cells {
-		if cell.Name == "" || c.IsComputer(cell.Name) {
+	monitors := v.ReadMonitors()
+	for _, m := range monitors {
+		if m.Name == "" || c.IsComputer(m.Name) {
 			continue
 		}
-		_ = c.AddComputer(cell.Name)
+		_ = c.AddComputer(m.Name)
 	}
-	c.Links = v.InternalGridToLinks()
+	c.Links = layout.MonitorsToLinks(monitors)
 	for _, entry := range v.ArrayValues("internalConfig/hotkeys") {
 		line := entry["hotkey"]
 		if line == "" {

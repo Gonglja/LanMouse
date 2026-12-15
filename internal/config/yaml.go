@@ -52,7 +52,20 @@ func (v *Values) Load(path string) error {
 					}
 				}
 			case "layout":
-				if m := mappingValue(val, "cells"); m != nil {
+				if ms := mappingValue(val, "monitors"); ms != nil && ms.Kind == yaml.SequenceNode {
+					v.setLocked("internalConfig/monitors/size", strconv.Itoa(len(ms.Content)))
+					for i, item := range ms.Content {
+						if item.Kind != yaml.MappingNode {
+							continue
+						}
+						prefix := fmt.Sprintf("internalConfig/monitors/%d/", i+1)
+						for _, field := range []string{"name", "x", "y", "width", "height"} {
+							if s := mappingScalar(item, field); s != "" {
+								v.setLocked(prefix+field, s)
+							}
+						}
+					}
+				} else if m := mappingValue(val, "cells"); m != nil {
 					cells := sequenceScalars(m)
 					if len(cells) > 0 {
 						v.setLocked("internalConfig/screens/size", strconv.Itoa(len(cells)))
@@ -107,6 +120,14 @@ func mappingValue(n *yaml.Node, key string) *yaml.Node {
 		}
 	}
 	return nil
+}
+
+func mappingScalar(n *yaml.Node, key string) string {
+	v := mappingValue(n, key)
+	if v == nil || v.Kind != yaml.ScalarNode || v.Tag == "!!null" {
+		return ""
+	}
+	return v.Value
 }
 
 func sequenceScalars(n *yaml.Node) []string {
@@ -197,6 +218,7 @@ func encodeYAML(values map[string]string, order []string) ([]byte, error) {
 	// Structured sections.
 	var computers []string
 	screens := map[int]string{}
+	monitors := map[int]map[string]string{}
 	hotkeys := map[int]string{}
 	for _, k := range allKeys {
 		val, ok := values[k]
@@ -225,6 +247,20 @@ func encodeYAML(values map[string]string, order []string) ([]byte, error) {
 					screens[idx] = val
 				}
 			}
+		case strings.HasPrefix(k, "internalConfig/monitors/"):
+			rest := strings.TrimPrefix(k, "internalConfig/monitors/")
+			if rest == "size" {
+				continue
+			}
+			parts := strings.SplitN(rest, "/", 2)
+			if len(parts) == 2 {
+				if idx, err := strconv.Atoi(parts[0]); err == nil {
+					if monitors[idx] == nil {
+						monitors[idx] = map[string]string{}
+					}
+					monitors[idx][parts[1]] = val
+				}
+			}
 		case strings.HasPrefix(k, "internalConfig/hotkeys/"):
 			rest := strings.TrimPrefix(k, "internalConfig/hotkeys/")
 			if rest == "size" {
@@ -248,7 +284,33 @@ func encodeYAML(values map[string]string, order []string) ([]byte, error) {
 		}
 		appendMapNode(root, "computers", seq)
 	}
-	if len(screens) > 0 {
+	if len(monitors) > 0 {
+		size := 0
+		for idx := range monitors {
+			if idx > size {
+				size = idx
+			}
+		}
+		if size > 0 {
+			seq := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+			for i := 1; i <= size; i++ {
+				m := monitors[i]
+				if m == nil || m["name"] == "" {
+					continue
+				}
+				item := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+				appendMapNode(item, "name", stringNode(m["name"]))
+				appendMapNode(item, "x", intNode(m["x"]))
+				appendMapNode(item, "y", intNode(m["y"]))
+				appendMapNode(item, "width", intNode(m["width"]))
+				appendMapNode(item, "height", intNode(m["height"]))
+				seq.Content = append(seq.Content, item)
+			}
+			layout := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+			appendMapNode(layout, "monitors", seq)
+			appendMapNode(root, "layout", layout)
+		}
+	} else if len(screens) > 0 {
 		size := len(screens)
 		for idx := range screens {
 			if idx > size {
@@ -295,6 +357,13 @@ func encodeYAML(values map[string]string, order []string) ([]byte, error) {
 
 func stringNode(s string) *yaml.Node {
 	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: s}
+}
+
+func intNode(s string) *yaml.Node {
+	if s == "" {
+		s = "0"
+	}
+	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: s}
 }
 
 func appendMapNode(parent *yaml.Node, key string, value *yaml.Node) {
