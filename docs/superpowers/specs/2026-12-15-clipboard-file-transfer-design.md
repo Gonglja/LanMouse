@@ -40,7 +40,8 @@
   - `OptionClipboardFileTransfer = OptionCode("FCLP")`：1 表示支持文件剪贴板，0/缺省表示不支持。
   - `OptionClipboardFileLimit = OptionCode("FLMT")`：服务端接受的单次文件剪贴板总大小上限，单位 KB（默认 `100*1024`，最大 `16*1024*1024`，均在 int32 范围内）。
 - 客户端在 `applyOptions` 中记录 `fileTransferEnabled` 与服务端文件上限；`CLSZ <= 0` 仍禁用文本剪贴板。
-- 只要任一端未声明 `FCLP=1`，不发送也不解析 `DFTR`。
+- 客户端收到服务端 `FCLP=1` 后发送 `CFTR`（`MsgCFileTransfer`，1 字节能力值 `1`）向服务端声明自己支持文件剪贴板；服务端仅在收到 `CFTR=1` 的连接上发送 `DFTR`。旧客户端不发 `CFTR`，服务端只同步文本剪贴板。
+- 只要任一端未声明支持，不发送也不解析 `DFTR`。
 
 ### DFTR 消息格式
 
