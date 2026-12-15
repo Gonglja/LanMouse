@@ -148,6 +148,13 @@ func (a *App) commitMonitorMove(name string, nx, ny int) {
 			others = append(others, o)
 		}
 	}
+	m.X, m.Y = layout.ResolvePosition(m, others, a.snapThreshold())
+	mons[idx] = m
+	a.setMonitors(mons)
+}
+
+// snapThreshold converts the magnetic snap distance from DIP to virtual pixels.
+func (a *App) snapThreshold() int {
 	threshold := 1
 	if a.canvasScale > 0 {
 		threshold = int(math.Ceil(float64(layoutSnapDIP) / float64(a.canvasScale)))
@@ -155,9 +162,7 @@ func (a *App) commitMonitorMove(name string, nx, ny int) {
 	if threshold < 1 {
 		threshold = 1
 	}
-	m.X, m.Y = layout.SnapMonitor(m, others, threshold)
-	mons[idx] = m
-	a.setMonitors(mons)
+	return threshold
 }
 
 func (a *App) dropComputerOnCanvas(name string, at ui.Point) {
@@ -183,7 +188,7 @@ func (a *App) dropComputerOnCanvas(name string, at ui.Point) {
 			}
 		}
 		m := layout.Monitor{Name: name, X: vx - w/2, Y: vy - h/2, W: w, H: h}
-		m.X, m.Y = layout.SnapMonitor(m, mons, int(math.Ceil(float64(layoutSnapDIP)/float64(a.canvasScale))))
+		m.X, m.Y = layout.ResolvePosition(m, mons, a.snapThreshold())
 		mons = append(mons, m)
 		a.setMonitors(mons)
 		a.notice.Set(fmt.Sprintf(tr("Placed %s on the layout."), name))

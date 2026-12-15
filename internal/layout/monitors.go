@@ -1,6 +1,10 @@
 package layout
 
-import "github.com/lan-mouse/lan-mouse/serverconfig"
+import (
+	"math"
+
+	"github.com/lan-mouse/lan-mouse/serverconfig"
+)
 
 // Monitor is one screen placed in a virtual desktop in device pixels.
 type Monitor struct {
@@ -93,38 +97,132 @@ func MonitorsToLinks(monitors []Monitor) []serverconfig.Link {
 	return links
 }
 
+func absInt(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+// overlaps reports whether a and b share positive area. Edges touching do not
+// count as overlap.
+func overlaps(a, b Monitor) bool {
+	return a.X < b.Right() && b.X < a.Right() && a.Y < b.Bottom() && b.Y < a.Bottom()
+}
+
+func overlapsAny(m Monitor, others []Monitor) bool {
+	for _, o := range others {
+		if o.Name == m.Name || o.W <= 0 || o.H <= 0 {
+			continue
+		}
+		if overlaps(m, o) {
+			return true
+		}
+	}
+	return false
+}
+
 // SnapMonitor returns the position of m snapped to the nearest edge alignment
-// with any of the other monitors within threshold virtual pixels.
+// with any of the other monitors within threshold virtual pixels, preferring
+// positions that do not overlap any other monitor. If no non-overlapping snap
+// candidate exists it returns the original position.
 func SnapMonitor(m Monitor, others []Monitor, threshold int) (int, int) {
 	if threshold <= 0 {
 		return m.X, m.Y
 	}
-	nx, ny := m.X, m.Y
-	bestX, bestY := threshold+1, threshold+1
+	xs := []int{m.X}
+	ys := []int{m.Y}
 	for _, o := range others {
 		if o.Name == m.Name || o.W <= 0 || o.H <= 0 {
 			continue
 		}
 		for _, c := range []int{o.X, o.Right(), o.X - m.W, o.Right() - m.W} {
-			d := c - m.X
-			if d < 0 {
-				d = -d
-			}
-			if d <= threshold && d < bestX {
-				bestX, nx = d, c
+			if absInt(c-m.X) <= threshold {
+				xs = append(xs, c)
 			}
 		}
 		for _, c := range []int{o.Y, o.Bottom(), o.Y - m.H, o.Bottom() - m.H} {
-			d := c - m.Y
-			if d < 0 {
-				d = -d
-			}
-			if d <= threshold && d < bestY {
-				bestY, ny = d, c
+			if absInt(c-m.Y) <= threshold {
+				ys = append(ys, c)
 			}
 		}
 	}
-	return nx, ny
+	bestD := 0
+	bx, by := m.X, m.Y
+	found := false
+	for _, x := range xs {
+		for _, y := range ys {
+			cand := m
+			cand.X, cand.Y = x, y
+			if overlapsAny(cand, others) {
+				continue
+			}
+			d := absInt(x-m.X) + absInt(y-m.Y)
+			if !found || d < bestD {
+				found, bestD, bx, by = true, d, x, y
+			}
+		}
+	}
+	if found {
+		return bx, by
+	}
+	return m.X, m.Y
+}
+
+// ResolvePosition returns a non-overlapping position for m among others. It
+// first tries magnetic snapping within threshold, and when the result still
+// overlaps another monitor, pushes m to the nearest non-overlapping position
+// that touches another monitor's edge.
+func ResolvePosition(m Monitor, others []Monitor, threshold int) (int, int) {
+	x, y := SnapMonitor(m, others, threshold)
+	snapped := m
+	snapped.X, snapped.Y = x, y
+	if !overlapsAny(snapped, others) {
+		return x, y
+	}
+
+	bestD := math.MaxInt
+	bx, by := 0, 0
+	found := false
+	try := func(cx, cy int) {
+		cand := m
+		cand.X, cand.Y = cx, cy
+		if overlapsAny(cand, others) {
+			return
+		}
+		d := absInt(cx-m.X) + absInt(cy-m.Y)
+		if !found || d < bestD {
+			found, bestD, bx, by = true, d, cx, cy
+		}
+	}
+	for _, o := range others {
+		if o.Name == m.Name || o.W <= 0 || o.H <= 0 {
+			continue
+		}
+		for _, yy := range []int{m.Y, o.Y, o.Bottom() - m.H} {
+			try(o.Right(), yy)
+			try(o.X-m.W, yy)
+		}
+		for _, xx := range []int{m.X, o.X, o.Right() - m.W} {
+			try(xx, o.Bottom())
+			try(xx, o.Y-m.H)
+		}
+	}
+	if found {
+		return bx, by
+	}
+	// Fallback: place to the right of every other monitor so overlap is
+	// impossible.
+	maxRight := m.X
+	for _, o := range others {
+		if o.Name == m.Name || o.W <= 0 || o.H <= 0 {
+			continue
+		}
+		if o.Right() > maxRight {
+			maxRight = o.Right()
+		}
+	}
+	return maxRight, m.Y
 }
 
 // AutoArrange lays the monitors out in a horizontal row, preserving order,
