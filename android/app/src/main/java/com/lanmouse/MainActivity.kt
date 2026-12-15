@@ -11,26 +11,19 @@ import android.content.res.ColorStateList
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.text.Editable
-import android.text.TextWatcher
 import android.view.View
 import android.view.WindowInsets
-import android.view.WindowManager
-import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputMethodManager
-import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 
 class MainActivity : Activity() {
+    private lateinit var root: FrameLayout
     private lateinit var scrollView: ScrollView
-    private lateinit var hostField: EditText
-    private lateinit var portField: EditText
-    private lateinit var nameField: EditText
-    private lateinit var hostError: TextView
-    private lateinit var portError: TextView
+    private lateinit var settingsButton: ImageButton
     private lateinit var statusCard: LinearLayout
     private lateinit var statusDot: View
     private lateinit var statusTitle: TextView
@@ -42,6 +35,7 @@ class MainActivity : Activity() {
     private lateinit var accessibilityIcon: ImageView
     private lateinit var accessibilitySubtitle: TextView
     private lateinit var statusDetail: TextView
+    private var settings = AppSettings()
     private var state = "stopped"
     private var detail = ""
     private var accessibilityMessage: String? = null
@@ -56,20 +50,17 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         setContentView(R.layout.activity_main)
         bindViews()
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false)
-            scrollView.setOnApplyWindowInsetsListener { v, insets ->
-                val bars = insets.getInsets(
-                    WindowInsets.Type.systemBars() or WindowInsets.Type.ime()
-                )
+            root.setOnApplyWindowInsetsListener { v, insets ->
+                val bars = insets.getInsets(WindowInsets.Type.systemBars())
                 v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
                 insets
             }
         }
-        restorePrefs()
+        settings = loadSettings()
         bindListeners()
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -80,12 +71,9 @@ class MainActivity : Activity() {
     }
 
     private fun bindViews() {
+        root = findViewById(R.id.root)
         scrollView = findViewById(R.id.scrollView)
-        hostField = findViewById(R.id.hostField)
-        portField = findViewById(R.id.portField)
-        nameField = findViewById(R.id.nameField)
-        hostError = findViewById(R.id.hostError)
-        portError = findViewById(R.id.portError)
+        settingsButton = findViewById(R.id.settingsButton)
         statusCard = findViewById(R.id.statusCard)
         statusDot = findViewById(R.id.statusDot)
         statusTitle = findViewById(R.id.statusTitle)
@@ -99,56 +87,53 @@ class MainActivity : Activity() {
         statusDetail = findViewById(R.id.statusDetail)
     }
 
-    private fun restorePrefs() {
-        val prefs = getSharedPreferences("lanmouse", MODE_PRIVATE)
-        hostField.setText(prefs.getString("host", ""))
-        portField.setText(prefs.getString("port", "24800"))
-        nameField.setText(prefs.getString("name", "Android"))
+    private fun loadSettings(): AppSettings {
+        val p = getSharedPreferences("lanmouse", MODE_PRIVATE)
+        return AppSettings(
+            host = p.getString("host", "") ?: "",
+            port = p.getString("port", "24800") ?: "24800",
+            name = p.getString("name", "Android") ?: "Android",
+            quic = p.getBoolean("quic", true),
+            clipboard = p.getBoolean("clipboard", true),
+            invertX = p.getBoolean("invert_x", false),
+            invertY = p.getBoolean("invert_y", false),
+            scrollX = clampScrollScale(p.getFloat("scroll_x", 1f).toDouble()),
+            scrollY = clampScrollScale(p.getFloat("scroll_y", 1f).toDouble()),
+        )
+    }
+
+    private fun saveSettings(updated: AppSettings) {
+        settings = updated
+        getSharedPreferences("lanmouse", MODE_PRIVATE).edit()
+            .putString("host", updated.host)
+            .putString("port", updated.port)
+            .putString("name", updated.name)
+            .putBoolean("quic", updated.quic)
+            .putBoolean("clipboard", updated.clipboard)
+            .putBoolean("invert_x", updated.invertX)
+            .putBoolean("invert_y", updated.invertY)
+            .putFloat("scroll_x", updated.scrollX.toFloat())
+            .putFloat("scroll_y", updated.scrollY.toFloat())
+            .apply()
     }
 
     private fun bindListeners() {
         connectButton.setOnClickListener { onPrimaryClick() }
         resetButton.setOnClickListener { resetTrust() }
+        settingsButton.setOnClickListener { openSettings() }
         accessibilityCard.setOnClickListener {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
-        hostField.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_NEXT) {
-                portField.requestFocus()
-                true
-            } else {
-                false
-            }
-        }
-        portField.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_NEXT) {
-                nameField.requestFocus()
-                true
-            } else {
-                false
-            }
-        }
-        nameField.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_DONE) {
-                hideKeyboard()
-                true
-            } else {
-                false
-            }
-        }
-        hostField.addTextChangedListener(clearErrorWatcher { hostError.visibility = View.GONE })
-        portField.addTextChangedListener(clearErrorWatcher { portError.visibility = View.GONE })
     }
 
-    private fun clearErrorWatcher(clear: () -> Unit) = object : TextWatcher {
-        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-        override fun afterTextChanged(s: Editable?) = clear()
-    }
-
-    private fun hideKeyboard() {
-        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-        imm.hideSoftInputFromWindow(nameField.windowToken, 0)
+    private fun openSettings(initialErrors: InputErrors = InputErrors()) {
+        SettingsSheet(
+            activity = this,
+            settings = settings,
+            initialErrors = initialErrors,
+            onSaved = { updated -> saveSettings(updated) },
+            onResetTrust = { resetTrust() },
+        ).show()
     }
 
     private fun onPrimaryClick() {
@@ -156,10 +141,9 @@ class MainActivity : Activity() {
             stopSession()
             return
         }
-        val errors = validateInput(hostField.text.toString(), portField.text.toString())
-        showErrors(errors)
+        val errors = validateInput(settings.host, settings.port)
         if (errors.hasErrors) {
-            if (errors.host != null) hostField.requestFocus() else portField.requestFocus()
+            openSettings(errors)
             return
         }
         if (!MouseAccessibilityService.isEnabled(this)) {
@@ -173,28 +157,21 @@ class MainActivity : Activity() {
         startSession()
     }
 
-    private fun showErrors(errors: InputErrors) {
-        hostError.text = errors.host ?: ""
-        hostError.visibility = if (errors.host != null) View.VISIBLE else View.GONE
-        portError.text = errors.port ?: ""
-        portError.visibility = if (errors.port != null) View.VISIBLE else View.GONE
-    }
-
     private fun startSession() {
-        val host = hostField.text.toString().trim()
-        val portText = portField.text.toString().trim()
-        val port = portText.toIntOrNull() ?: 24800
-        val name = nameField.text.toString().trim().ifBlank { "Android" }
-        getSharedPreferences("lanmouse", MODE_PRIVATE).edit()
-            .putString("host", host)
-            .putString("port", portText)
-            .putString("name", nameField.text.toString())
-            .apply()
+        val host = settings.host
+        val port = settings.port.toIntOrNull() ?: 24800
+        val name = settings.name.ifBlank { "Android" }
         val i = Intent(this, ForegroundService::class.java).apply {
             action = ForegroundService.ACTION_START
             putExtra("host", host)
             putExtra("port", port)
             putExtra("name", name)
+            putExtra("quic", settings.quic)
+            putExtra("clipboard", settings.clipboard)
+            putExtra("scroll_x", settings.scrollX)
+            putExtra("scroll_y", settings.scrollY)
+            putExtra("invert_x", settings.invertX)
+            putExtra("invert_y", settings.invertY)
         }
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
     }

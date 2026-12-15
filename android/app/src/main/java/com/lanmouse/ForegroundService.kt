@@ -66,8 +66,15 @@ class ForegroundService : Service(), StatusListener {
         val host = intent.getStringExtra("host") ?: return
         val port = intent.getIntExtra("port", 24800)
         val name = intent.getStringExtra("name") ?: "Android"
-        val b = MobileBackendImpl(applicationContext)
+        val quic = intent.getBooleanExtra("quic", true)
+        val clipboard = intent.getBooleanExtra("clipboard", true)
+        val scrollX = intent.getDoubleExtra("scroll_x", 1.0)
+        val scrollY = intent.getDoubleExtra("scroll_y", 1.0)
+        val invertX = intent.getBooleanExtra("invert_x", false)
+        val invertY = intent.getBooleanExtra("invert_y", false)
+        val b = MobileBackendImpl(applicationContext, clipboard)
         val s = Mobile.newSession(b)
+        s.setOptions(quic, scrollX, scrollY, invertX, invertY)
         s.setStatusListener(this)
         session = s
         bridge = b

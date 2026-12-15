@@ -6,7 +6,10 @@ import android.os.Looper
 import android.util.Log
 import com.lanmouse.mobile.Bridge
 
-class MobileBackendImpl(private val context: Context) : Bridge {
+class MobileBackendImpl(
+    private val context: Context,
+    private val clipboardEnabled: Boolean = true,
+) : Bridge {
     private val main = Handler(Looper.getMainLooper())
     private val maxClipboard = 1 shl 20
 
@@ -55,14 +58,14 @@ class MobileBackendImpl(private val context: Context) : Bridge {
     override fun activeModifiers(): Long = 0L
 
     override fun clipboard(format: Long): ByteArray? {
-        if (format != 0L) return null
+        if (!clipboardEnabled || format != 0L) return null
         val text = ClipboardBridge.readText() ?: return null
         val data = text.toByteArray(Charsets.UTF_8)
         return if (data.size > maxClipboard) null else data
     }
 
     override fun setClipboard(format: Long, data: ByteArray?) {
-        if (format != 0L || data == null || data.size > maxClipboard) return
+        if (!clipboardEnabled || format != 0L || data == null || data.size > maxClipboard) return
         val text = String(data, Charsets.UTF_8)
         onMain { ClipboardBridge.setText(text) }
     }
