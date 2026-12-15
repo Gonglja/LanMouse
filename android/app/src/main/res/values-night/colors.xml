@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#0D1512</color>
+    <color name="card">#16211D</color>
+    <color name="text_primary">#E8F1ED</color>
+    <color name="text_secondary">#8EA39B</color>
+    <color name="divider">#22302B</color>
+    <color name="accent_soft">#12362A</color>
+    <color name="accent_text">#34D399</color>
+    <color name="danger">#F87171</color>
+    <color name="danger_soft">#3A1D1D</color>
+    <color name="warn">#FBBF24</color>
+    <color name="warn_soft">#3B2E12</color>
+    <color name="state_neutral_start">#475569</color>
+    <color name="state_neutral_end">#334155</color>
+    <color name="state_warn_start">#B45309</color>
+    <color name="state_warn_end">#92400E</color>
+    <color name="state_ok_start">#0B7A55</color>
+    <color name="state_ok_end">#075E42</color>
+    <color name="state_danger_start">#B91C1C</color>
+    <color name="state_danger_end">#991B1B</color>
+    <color name="status_bar">#0D1512</color>
+</resources>

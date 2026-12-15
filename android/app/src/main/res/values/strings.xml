@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Lan Mouse</string>
+    <string name="app_tagline">把手机变成电脑副屏</string>
+    <string name="label_tcp">TCP</string>
+    <string name="section_config">连接配置</string>
+    <string name="label_host">PC 地址</string>
+    <string name="label_port">端口</string>
+    <string name="label_name">设备名称</string>
+    <string name="hint_host">192.168.1.100</string>
+    <string name="hint_port">24800</string>
+    <string name="hint_name">Android</string>
+    <string name="action_connect">连接</string>
+    <string name="action_disconnect">断开</string>
+    <string name="action_reset_trust">重置信任</string>
+    <string name="accessibility_title">无障碍服务</string>
+    <string name="accessibility_enabled">已开启</string>
+    <string name="accessibility_disabled">未开启，点此去开启</string>
+    <string name="accessibility_required">请先开启无障碍服务</string>
+    <string name="status_detail_format">状态：%1$s</string>
+</resources>
