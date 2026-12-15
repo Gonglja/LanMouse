@@ -102,6 +102,37 @@ Windows PowerShell 也可用 `build.ps1`（支持 `-GOOS` / `-GOARCH`）：
 与当前生效的设置文件放在同一目录，除非启用了外部配置。
 协议默认端口为 **24800**。
 
+### Windows 锁屏密码 / UAC 输入
+
+Windows 在按下回车进入锁屏密码界面（或弹出 UAC 提示）时会切换到
+`Winlogon` 安全桌面，普通权限进程只能把键鼠事件发送到自己的桌面。
+以管理员身份运行一次以下命令安装并启动输入辅助服务
+（服务名为 `LanMouseInput`，以 LocalSystem 运行在活动控制台会话）：
+
+```powershell
+.\bin\windows-amd64\lan-mouse-core.exe service install
+```
+
+也可以在桌面 GUI 的**设置**页“Windows 锁屏输入”卡片中查看服务状态，
+点击“安装并启动服务”“启动服务”或“卸载服务”，操作会弹出 UAC 请求管理员授权。
+GUI 与 core 一样内置服务宿主和输入辅助模式，GUI 安装服务不依赖
+`lan-mouse-core.exe`。
+
+安装后客户端模式即可在锁屏密码界面移动鼠标、点击密码框并输入密码。
+未安装服务时，锁屏时钟界面仍可移动鼠标，但进入密码界面后会失去控制。
+
+其他管理命令：
+
+```powershell
+lan-mouse-core.exe service status
+lan-mouse-core.exe service stop
+lan-mouse-core.exe service start
+lan-mouse-core.exe service uninstall
+```
+
+如果移动了安装服务的可执行文件位置（CLI 安装时为 `lan-mouse-core.exe`，
+GUI 安装时为 `lan-mouse-gui.exe`），请重新执行一次安装操作以更新服务路径。
+
 ## 快捷键
 
 服务端可在 `server.yaml` 的 `hotkeys` 中配置输入过滤/热键规则，规则语法为
@@ -199,8 +230,9 @@ make android-dist VERSION=0.1 VERSIONCODE=1
 
 协议、服务端/客户端核心、配置、IPC、TLS 与界面均为跨平台实现。
 
-- **Windows：** 原生 Win32 键鼠注入、底层输入钩子、大容量 Unicode 剪贴板
-  与 `CF_HDROP` 文件剪贴板、DPI 无关的绝对光标定位。
+- **Windows：** 原生 Win32 键鼠注入、底层输入钩子、随活动输入桌面切换的
+  注入线程、可选 `LanMouseInput` 服务（支持锁屏密码与 UAC 安全桌面）、
+  大容量 Unicode 剪贴板与 `CF_HDROP` 文件剪贴板、DPI 无关的绝对光标定位。
 - **Linux (X11)：** 通过 xdotool 进行输入合成，通过 xclip 集成剪贴板。
 - **Linux (Wayland)：** 支持 wl-paste/wl-copy 剪贴板。
 - **macOS：** 原生光标移动与 pbcopy/pbpaste 剪贴板支持。

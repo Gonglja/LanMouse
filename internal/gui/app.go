@@ -112,6 +112,10 @@ type App struct {
 	invertY            *ui.Signal[bool]
 	preventSleep       *ui.Signal[bool]
 	autoStart          *ui.Signal[bool]
+	winHelperStatus    *ui.Signal[string]
+	winHelperInstalled *ui.Signal[bool]
+	winHelperRunning   *ui.Signal[bool]
+	winHelperBusy      *ui.Signal[bool]
 	updateMode         *ui.Signal[string]
 	updateStatus       *ui.Signal[string]
 	updateBusySignal   *ui.Signal[bool]
@@ -119,23 +123,23 @@ type App struct {
 	heartbeatOn        *ui.Signal[bool]
 	win32Foreground    *ui.Signal[bool]
 
-	status           *ui.Signal[string]
-	statusDetail     *ui.Signal[string]
-	clientsText      *ui.Signal[string]
-	activeText       *ui.Signal[string]
-	logText          *ui.Signal[string]
-	notice           *ui.Signal[string]
-	fingerprint      *ui.Signal[string]
-	certArt          *ui.Signal[string]
-	trustedText      *ui.Signal[string]
-	serverConfigPath *ui.Signal[string]
-	running          *ui.Signal[bool]
-	serverConfig     *ui.Signal[string]
+	status            *ui.Signal[string]
+	statusDetail      *ui.Signal[string]
+	clientsText       *ui.Signal[string]
+	activeText        *ui.Signal[string]
+	logText           *ui.Signal[string]
+	notice            *ui.Signal[string]
+	fingerprint       *ui.Signal[string]
+	certArt           *ui.Signal[string]
+	trustedText       *ui.Signal[string]
+	serverConfigPath  *ui.Signal[string]
+	running           *ui.Signal[bool]
+	serverConfig      *ui.Signal[string]
 	hotkeyRows        *ui.Signal[[]hotkeyRow]
 	hotkeyEditing     *ui.Signal[int]
-	hotkeyCondition    *ui.Signal[string]
-	hotkeyTriggerKind  *ui.Signal[string]
-	hotkeyMouseButton  *ui.Signal[string]
+	hotkeyCondition   *ui.Signal[string]
+	hotkeyTriggerKind *ui.Signal[string]
+	hotkeyMouseButton *ui.Signal[string]
 	hotkeyRecorder    *ui.Signal[ui.KeyShortcut]
 	hotkeyActions     *ui.Signal[string]
 	hotkeyActionKind  *ui.Signal[string]
@@ -143,21 +147,21 @@ type App struct {
 	hotkeyRelease     *ui.Signal[string]
 	hotkeyRuleEnabled *ui.Signal[bool]
 	hotkeyApplied     *ui.Signal[string]
-	computers        *ui.Signal[[]string]
-	computerOptions  *ui.Signal[[]string]
-	unplacedOver     *ui.Signal[bool]
-	newComputer      *ui.Signal[string]
-	gridCols         *ui.Signal[int]
-	gridRows         *ui.Signal[int]
-	gridCellCount    *ui.Signal[int]
-	gridCells        []*gridCell
-	monitors         *ui.Signal[[]layout.Monitor]
-	layoutZoom       *ui.Signal[float32]
-	lastClients      string
-	canvasEl         ui.Element
-	canvasMinX       int
-	canvasMinY       int
-	canvasScale      float32
+	computers         *ui.Signal[[]string]
+	computerOptions   *ui.Signal[[]string]
+	unplacedOver      *ui.Signal[bool]
+	newComputer       *ui.Signal[string]
+	gridCols          *ui.Signal[int]
+	gridRows          *ui.Signal[int]
+	gridCellCount     *ui.Signal[int]
+	gridCells         []*gridCell
+	monitors          *ui.Signal[[]layout.Monitor]
+	layoutZoom        *ui.Signal[float32]
+	lastClients       string
+	canvasEl          ui.Element
+	canvasMinX        int
+	canvasMinY        int
+	canvasScale       float32
 
 	updateMu        sync.Mutex
 	updateBusy      bool
@@ -204,6 +208,7 @@ func New(settingsFile string) (*App, error) {
 	a.activeText.Set(a.snap.active)
 	a.logText.Set(a.snap.logs)
 	a.running.Set(a.snap.running)
+	a.refreshWinHelper()
 	return a, nil
 }
 
@@ -249,6 +254,10 @@ func (a *App) initSignals() {
 	a.invertY = ui.NewSignal(false)
 	a.preventSleep = ui.NewSignal(false)
 	a.autoStart = ui.NewSignal(false)
+	a.winHelperStatus = ui.NewSignal(tr("Checking…"))
+	a.winHelperInstalled = ui.NewSignal(false)
+	a.winHelperRunning = ui.NewSignal(false)
+	a.winHelperBusy = ui.NewSignal(false)
 	a.updateMode = ui.NewSignal(updateModeAuto)
 	a.updateStatus = ui.NewSignal(tr("Never checked for updates."))
 	a.updateBusySignal = ui.NewSignal(false)

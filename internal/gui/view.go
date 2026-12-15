@@ -2,6 +2,7 @@ package gui
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -629,6 +630,24 @@ func (a *App) settingsView() {
 	card(tr("Startup"), func() {
 		a.toggleRowChange(tr("Launch at login"), tr("Start Lan Mouse automatically when you sign in, using the last role."), a.autoStart, a.onAutoStartToggled)
 	})
+	if runtime.GOOS == "windows" {
+		card(tr("Windows lock screen input"), func() {
+			ui.Text(tr("Install the LanMouseInput service to control the Windows lock screen password prompt and UAC prompts. Requires administrator permission.")).Style(mutedStyle)
+			ui.Row().Style(rowStyle).Children(func() {
+				ui.Text(tr("Service status:")).Style(s.FontSize(12))
+				ui.Text(a.winHelperStatus).Style(s.Of(s.FontSize(12), s.FontWeight(s.Medium)))
+				secondaryAction(tr("Refresh"), func() bool { return a.winHelperBusy.Get() }, a.refreshWinHelperAsync)
+			})
+			ui.Row().Style(rowStyle).Children(func() {
+				primaryAction(tr("Install & start service"), func() bool { return a.winHelperBusy.Get() || a.winHelperInstalled.Get() }, a.installWinHelper)
+				secondaryAction(tr("Start service"), func() bool {
+					return a.winHelperBusy.Get() || !a.winHelperInstalled.Get() || a.winHelperRunning.Get()
+				}, a.startWinHelper)
+				secondaryAction(tr("Uninstall service"), func() bool { return a.winHelperBusy.Get() || !a.winHelperInstalled.Get() }, a.uninstallWinHelper)
+				ui.Text(a.notice).Style(s.Grow(1), mutedStyle)
+			})
+		})
+	}
 	if a.isServer() {
 		card(tr("Server & network"), func() {
 			ui.Form(func() {

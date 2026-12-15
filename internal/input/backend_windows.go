@@ -99,11 +99,18 @@ type WindowsBackend struct {
 	captureState captureTracker
 	// modifier state observed from the low-level keyboard hook (hookMu).
 	modMask uint16
+	// injector runs all synthetic input on a dedicated OS thread whose desktop
+	// follows the active input desktop (Default or Winlogon secure desktop).
+	injector *desktopInjector
+	// Optional SYSTEM helper process for injecting into the secure desktop.
+	helperMu       sync.Mutex
+	helper         *inputHelperClient
+	helperNextTry  time.Time
 }
 
 // newWindowsBackend creates the Windows input backend.
 func newWindowsBackend() *WindowsBackend {
-	return &WindowsBackend{events: make(chan Event, 512), clipboard: make(chan uint32, 16), stop: make(chan struct{}), pressed: map[uint16]bool{}}
+	return &WindowsBackend{events: make(chan Event, 512), clipboard: make(chan uint32, 16), stop: make(chan struct{}), pressed: map[uint16]bool{}, injector: newDesktopInjector()}
 }
 
 func (b *WindowsBackend) Start() error {
@@ -118,6 +125,8 @@ func (b *WindowsBackend) Stop() error {
 		_ = b.ReleaseAllKeys()
 		close(b.stop)
 		b.stopHookThread()
+		b.closeInputHelper()
+		b.injector.close()
 	})
 	return nil
 }
@@ -127,37 +136,70 @@ func (b *WindowsBackend) Shape() image.Rectangle {
 	return image.Rect(0, 0, int(w), int(h))
 }
 func (b *WindowsBackend) CursorPos() (int, int) {
+	if h := b.inputHelper(); h != nil {
+		if x, y, err := h.cursorPos(); err == nil {
+			return x, y
+		}
+		b.dropInputHelper(h)
+	}
 	var p point
-	procGetCursorPos.Call(uintptr(unsafe.Pointer(&p)))
+	_ = b.injector.do(func() error {
+		procGetCursorPos.Call(uintptr(unsafe.Pointer(&p)))
+		return nil
+	})
 	return int(p.X), int(p.Y)
 }
 func (b *WindowsBackend) MoveCursor(x, y int) error {
-	r, _, e := procSetCursorPos.Call(uintptr(x), uintptr(y))
-	if r == 0 {
-		return e
+	if h := b.inputHelper(); h != nil {
+		if err := h.setCursor(x, y); err == nil {
+			return nil
+		}
+		b.dropInputHelper(h)
 	}
-	return nil
+	return b.injector.do(func() error {
+		r, _, e := procSetCursorPos.Call(uintptr(x), uintptr(y))
+		if r == 0 {
+			return e
+		}
+		return nil
+	})
 }
 
 func (b *WindowsBackend) sendMouse(flags, data uint32) error {
-	in := winInput{Type: inputMouse}
-	in.Mouse.Flags = flags
-	in.Mouse.MouseData = data
-	r, _, e := procSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
-	if r == 0 {
-		return e
+	if h := b.inputHelper(); h != nil {
+		if err := h.sendMouse(flags, data); err == nil {
+			return nil
+		}
+		b.dropInputHelper(h)
 	}
-	return nil
+	return b.injector.do(func() error {
+		in := winInput{Type: inputMouse}
+		in.Mouse.Flags = flags
+		in.Mouse.MouseData = data
+		r, _, e := procSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
+		if r == 0 {
+			return e
+		}
+		return nil
+	})
 }
 func (b *WindowsBackend) MoveRelative(dx, dy int) error {
-	in := winInput{Type: inputMouse}
-	in.Mouse.Flags = mouseEventMove
-	in.Mouse.DX, in.Mouse.DY = int32(dx), int32(dy)
-	r, _, e := procSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
-	if r == 0 {
-		return e
+	if h := b.inputHelper(); h != nil {
+		if err := h.moveRelative(dx, dy); err == nil {
+			return nil
+		}
+		b.dropInputHelper(h)
 	}
-	return nil
+	return b.injector.do(func() error {
+		in := winInput{Type: inputMouse}
+		in.Mouse.Flags = mouseEventMove
+		in.Mouse.DX, in.Mouse.DY = int32(dx), int32(dy)
+		r, _, e := procSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
+		if r == 0 {
+			return e
+		}
+		return nil
+	})
 }
 func (b *WindowsBackend) MouseDown(btn MouseButton) error {
 	switch btn {
@@ -193,17 +235,25 @@ func (b *WindowsBackend) Wheel(dx, dy int) error {
 }
 
 func (b *WindowsBackend) keyInput(vk, scan uint16, up bool) error {
-	in := winInput{Type: inputKeyboard}
-	k := (*keyInput)(unsafe.Pointer(&in.Mouse))
-	k.Vk, k.Scan = vk, scan
-	if up {
-		k.Flags = keyEventKeyUp
+	if h := b.inputHelper(); h != nil {
+		if err := h.sendKey(vk, scan, up); err == nil {
+			return nil
+		}
+		b.dropInputHelper(h)
 	}
-	r, _, e := procSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
-	if r == 0 {
-		return e
-	}
-	return nil
+	return b.injector.do(func() error {
+		in := winInput{Type: inputKeyboard}
+		k := (*keyInput)(unsafe.Pointer(&in.Mouse))
+		k.Vk, k.Scan = vk, scan
+		if up {
+			k.Flags = keyEventKeyUp
+		}
+		r, _, e := procSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
+		if r == 0 {
+			return e
+		}
+		return nil
+	})
 }
 
 const (

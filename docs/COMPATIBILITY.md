@@ -53,10 +53,13 @@ and `clearSettings`.
 
 This project implements the interoperable networking, layout, settings, IPC,
 TLS and GUI surfaces in Go. It does not implement OS-specific
-accessibility/portal integrations, Windows service-account desktop switching,
-drag-and-drop file transfer (file clipboard paste is implemented as a
-lan-mouse extension), or platform key-layout providers. Native input injection and capture
-is complete for Windows. The Linux backend captures raw events through
+accessibility/portal integrations, drag-and-drop file transfer (file clipboard
+paste is implemented as a lan-mouse extension), or platform key-layout
+providers. Native input injection and capture is complete for Windows; the
+optional `LanMouseInput` service (installed with
+`lan-mouse-core service install`) runs a LocalSystem helper in the active
+console session so injection follows the input desktop onto the Winlogon secure
+desktop for lock-screen passwords and UAC prompts. The Linux backend captures raw events through
 `xinput test-xi2` and injects/clips through `xdotool` + `xclip`/`wl-*`; the
 macOS backend uses Quartz via the system `python3` PyObjC bridge plus
 `pbpaste`/`pbcopy`. Both require those helper tools at runtime and do not

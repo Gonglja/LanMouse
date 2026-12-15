@@ -9,10 +9,31 @@ import (
 
 	"github.com/lan-mouse/lan-mouse/internal/autostart"
 	"github.com/lan-mouse/lan-mouse/internal/gui"
+	"github.com/lan-mouse/lan-mouse/internal/input"
 	"github.com/lan-mouse/lan-mouse/internal/updater"
+	"github.com/lan-mouse/lan-mouse/internal/winservice"
 )
 
 func main() {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "--service":
+			if err := winservice.RunService(); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			return
+		case "--input-helper":
+			if err := input.RunWindowsInputHelper(); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			return
+		case "service":
+			runServiceCommand(os.Args[2:])
+			return
+		}
+	}
 	autoStart := false
 	applyUpdate := ""
 	fromVersion := ""
@@ -52,5 +73,30 @@ func main() {
 	}
 	if err := gui.Run(autoStart); err != nil {
 		log.Fatal(err)
+	}
+}
+
+func runServiceCommand(args []string) {
+	if len(args) == 0 {
+		os.Exit(2)
+	}
+	var err error
+	switch args[0] {
+	case "install":
+		err = winservice.Install()
+	case "uninstall":
+		err = winservice.Uninstall()
+	case "start":
+		err = winservice.Start()
+	case "stop":
+		err = winservice.Stop()
+	case "status":
+		_, err = winservice.Status()
+	default:
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 }
