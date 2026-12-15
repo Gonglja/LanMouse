@@ -205,5 +205,5 @@ Android 客户端当前为「状态优先 · 翠绿」实色卡片风格；桌�
 - `android/app/src/main/res/drawable/bg_card.xml`、`bg_sheet.xml`、`bg_status_*.xml`、
   `bg_gear_button.xml`（及必要的小幅颜色调整）
 - `android/app/src/main/res/layout/activity_main.xml`、`sheet_settings.xml`
-- `android/app/src/main/java/com/lanmouse/MainActivity.kt`、`SettingsSheet.kt`
+- `android/app/src/main/java/com/lanmouse/SettingsSheet.kt`（`MainActivity.kt` 视图 id 与逻辑保持不变，无需修改）
 - `internal/gui/desktop.go`、`internal/gui/view.go`、`internal/gui/layout.go`（硬编码配色处）
