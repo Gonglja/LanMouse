@@ -111,3 +111,25 @@ func TestPackMissingBinary(t *testing.T) {
 		t.Fatal("expected error for missing binaries")
 	}
 }
+
+func TestRecordAPK(t *testing.T) {
+	apk := filepath.Join(t.TempDir(), "app-release.apk")
+	if err := os.WriteFile(apk, []byte("apk-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outDir := t.TempDir()
+	line, err := RecordAPK("v0.1", apk, outDir)
+	if err != nil {
+		t.Fatalf("RecordAPK: %v", err)
+	}
+	if !strings.HasSuffix(line, "  lan-mouse-0.1-android.apk") {
+		t.Fatalf("line = %q", line)
+	}
+	data, err := os.ReadFile(filepath.Join(outDir, "checksums.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), line) {
+		t.Fatalf("checksums.txt = %q", data)
+	}
+}

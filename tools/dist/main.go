@@ -102,10 +102,28 @@ func Pack(version, goos, goarch, binDir, outDir string) (string, string, error) 
 		return "", "", err
 	}
 	line := fmt.Sprintf("%s  %s", sum, name)
-	if err := appendChecksum(filepath.Join(outDir, "checksums.txt"), line); err != nil {
+	if err := AppendChecksum(filepath.Join(outDir, "checksums.txt"), line); err != nil {
 		return "", "", err
 	}
 	return archivePath, line, nil
+}
+
+// RecordAPK writes the APK's checksum line into outDir/checksums.txt using
+// the APK's existing file name and returns the checksum line.
+func RecordAPK(version, apkPath, outDir string) (string, error) {
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return "", err
+	}
+	sum, err := ChecksumFile(apkPath)
+	if err != nil {
+		return "", err
+	}
+	name := fmt.Sprintf("lan-mouse-%s-android.apk", strings.TrimPrefix(version, "v"))
+	line := fmt.Sprintf("%s  %s", sum, name)
+	if err := AppendChecksum(filepath.Join(outDir, "checksums.txt"), line); err != nil {
+		return "", err
+	}
+	return line, nil
 }
 
 // ChecksumFile returns the lowercase hex SHA-256 of a file.
@@ -122,9 +140,9 @@ func ChecksumFile(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// appendChecksum replaces an existing line for the same filename or appends
+// AppendChecksum replaces an existing line for the same filename or appends
 // a new one, keeping the file sorted by filename.
-func appendChecksum(path, line string) error {
+func AppendChecksum(path, line string) error {
 	fields := strings.Fields(line)
 	if len(fields) != 2 {
 		return fmt.Errorf("invalid checksum line %q", line)
@@ -160,11 +178,21 @@ func main() {
 	goarch := flag.String("goarch", runtime.GOARCH, "target GOARCH")
 	binDir := flag.String("bin", "", "directory containing built binaries (default bin/<goos>-<goarch>)")
 	outDir := flag.String("out", "dist", "output directory")
+	apk := flag.String("apk", "", "record the checksum of an Android APK instead of packing binaries")
 	flag.Parse()
 
 	if *version == "" {
 		fmt.Fprintln(os.Stderr, "dist: -version is required")
 		os.Exit(2)
+	}
+	if *apk != "" {
+		line, err := RecordAPK(*version, *apk, *outDir)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "dist: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println(line)
+		return
 	}
 	bins := *binDir
 	if bins == "" {

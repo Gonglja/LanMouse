@@ -17,12 +17,15 @@ OUTDIR := $(BINDIR)/$(GOOS)-$(GOARCH)
 TARGETS := $(addprefix $(OUTDIR)/,$(addsuffix $(EXE),$(BINARIES)))
 
 VERSION ?= $(shell git describe --tags --always 2>/dev/null | sed 's/^v//')
+VERSIONCODE ?= 1
+APK_NAME := lan-mouse-$(VERSION)-android.apk
+ANDROID_RELEASE_APK := android/app/build/outputs/apk/release/app-release.apk
 LDFLAGS ?=
 GUI_SUBSYSTEM := $(if $(filter windows,$(GOOS)),-H=windowsgui)
 
 PLATFORMS := windows/amd64 windows/arm64 linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 
-.PHONY: all build build-all dist test vet clean list-platforms android mobile-aar FORCE
+.PHONY: all build build-all dist test vet clean list-platforms android android-release android-dist mobile-aar FORCE
 
 all: build
 
@@ -63,6 +66,17 @@ mobile-aar:
 
 android: mobile-aar
 	cd android && JAVA_HOME="$(ANDROID_JAVA_HOME)" ANDROID_HOME="$(ANDROID_HOME)" ./gradlew assembleDebug
+
+# Release APK signed with the configured keystore (or the debug key when none
+# is provided), with the product version injected from VERSION/VERSIONCODE.
+android-release: mobile-aar
+	cd android && JAVA_HOME="$(ANDROID_JAVA_HOME)" ANDROID_HOME="$(ANDROID_HOME)" ./gradlew assembleRelease \
+		-PlanmouseVersionName="$(VERSION)" -PlanmouseVersionCode="$(VERSIONCODE)"
+
+android-dist: android-release
+	@mkdir -p "$(DISTDIR)"
+	cp "$(ANDROID_RELEASE_APK)" "$(DISTDIR)/$(APK_NAME)"
+	GOOS= GOARCH= $(GO) run ./tools/dist -version "$(VERSION)" -apk "$(DISTDIR)/$(APK_NAME)" -out "$(DISTDIR)"
 
 list-platforms:
 	@echo $(PLATFORMS)

@@ -51,9 +51,66 @@ jobs:
           path: dist/*.zip
           if-no-files-found: error
 
+  android:
+    name: Package (android)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install \
+            "platforms;android-35" \
+            "build-tools;36.0.0" \
+            "platform-tools" \
+            "ndk;29.0.14206865"
+
+      - name: Install gomobile
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Build APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
+          fi
+          chmod +x android/gradlew
+          make android-dist \
+            VERSION="${VERSION}" \
+            VERSIONCODE="${GITHUB_RUN_NUMBER}" \
+            ANDROID_HOME="$ANDROID_SDK_ROOT" \
+            ANDROID_JAVA_HOME="$JAVA_HOME"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pkg-android
+          path: dist/*.apk
+          if-no-files-found: error
+
   release:
     name: Publish release
-    needs: package
+    needs: [package, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -65,7 +122,7 @@ jobs:
       - name: Generate checksums.txt
         run: |
           cd artifacts
-          sha256sum *.zip | sort -k2 > checksums.txt
+          sha256sum *.zip *.apk | sort -k2 > checksums.txt
           cat checksums.txt
 
       - name: Create GitHub Release
@@ -73,7 +130,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "${GITHUB_REF_NAME}" \
-            artifacts/*.zip artifacts/checksums.txt \
+            artifacts/*.zip artifacts/*.apk artifacts/checksums.txt \
             --repo "${GITHUB_REPOSITORY}" \
             --title "Lan Mouse ${GITHUB_REF_NAME}" \
             --generate-notes

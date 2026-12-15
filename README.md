@@ -50,6 +50,7 @@ make test
 make vet
 make clean
 make dist GOOS=windows GOARCH=amd64 VERSION=1.0.0   # 打包 zip 并写入 dist/checksums.txt
+make android-dist VERSION=1.0.0 VERSIONCODE=1       # 构建并打包 Android APK 到 dist/
 ```
 
 支持平台矩阵：`windows/amd64`、`windows/arm64`、`linux/amd64`、`linux/arm64`、
@@ -111,6 +112,17 @@ make android
 
 APK 输出：`android/app/build/outputs/apk/debug/app-debug.apk`。
 
+发布版 APK（注入版本号，可选 release 签名）：
+
+```bash
+make android-dist VERSION=0.1 VERSIONCODE=1
+# 输出 dist/lan-mouse-0.1-android.apk 并写入 dist/checksums.txt
+```
+
+如设置环境变量 `ANDROID_KEYSTORE_PATH`、`ANDROID_KEYSTORE_PASSWORD`、
+`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`，release APK 使用该密钥签名；
+未设置时回退到 debug 签名，保证产物可直接安装。
+
 使用步骤：安装 APK → 开启无障碍服务 → 填写 PC 地址/端口/设备名 → 连接
 → 在 PC 端确认 Android 指纹。已知限制：PC 中文输入法产出的非 ASCII 文本
 无法通过按键注入，请在 Android 上使用剪贴板同步后粘贴。
@@ -135,8 +147,11 @@ APK 输出：`android/app/build/outputs/apk/debug/app-debug.apk`。
 - `.github/workflows/ci.yml`：push / PR 时在 Linux 与 Windows 上运行
   `go vet ./...`、`go test ./...`，并交叉编译 6 个平台。
 - `.github/workflows/release.yml`：推送 `v*` 标签时编译并打包发布资产：
-  `lan-mouse-<version>-<goos>-<goarch>.zip`（含 4 个平铺的可执行文件）与
-  `checksums.txt`，通过 `gh release create` 发布到 GitHub Releases。
+  `lan-mouse-<version>-<goos>-<goarch>.zip`（含 4 个平铺的可执行文件）、
+  Android APK `lan-mouse-<version>-android.apk` 与 `checksums.txt`，
+  通过 `gh release create` 发布到 GitHub Releases。
+- CI 与 Release 均包含 Android 构建作业（JDK 17 + Android SDK/NDK +
+  `gomobile bind`）。
 
 ## 平台支持
 
