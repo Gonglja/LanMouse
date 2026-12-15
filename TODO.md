@@ -6,5 +6,5 @@
 - [x] 4. 分节呈现设计并获得确认
 - [x] 5. 写设计文档到 docs/superpowers/specs/
 - [x] 6. 设计自审
-- [ ] 7. 用户审阅设计文档
-- [ ] 8. 进入 writing-plans
+- [x] 7. 用户审阅设计文档
+- [x] 8. 进入 writing-plans（docs/superpowers/plans/2026-12-15-android-client.md）
