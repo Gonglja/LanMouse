@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -54,9 +55,20 @@ class MainActivity : Activity() {
         bindViews()
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false)
-            root.setOnApplyWindowInsetsListener { v, insets ->
+            window.statusBarColor = Color.TRANSPARENT
+            window.navigationBarColor = Color.TRANSPARENT
+            if (Build.VERSION.SDK_INT >= 29) {
+                window.isNavigationBarContrastEnforced = false
+            }
+            val density = resources.displayMetrics.density
+            val baseMargin = (20 * density).toInt()
+            root.setOnApplyWindowInsetsListener { _, insets ->
                 val bars = insets.getInsets(WindowInsets.Type.systemBars())
-                v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                scrollView.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                val lp = settingsButton.layoutParams as FrameLayout.LayoutParams
+                lp.rightMargin = baseMargin + bars.right
+                lp.bottomMargin = baseMargin + bars.bottom
+                settingsButton.layoutParams = lp
                 insets
             }
         }
