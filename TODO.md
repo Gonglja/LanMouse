@@ -46,4 +46,4 @@
 - [x] 进入实现计划（writing-plans）
 - [x] 执行实现计划：GlassBlur + 资源 + 背景/布局 + 弹层模糊 + 桌面主题与样式
 - [x] 最终验证（Go 单测、Android 单测与 assembleDebug）
-- [ ] 合并分支 feat/android-glass-desktop-style
+- [x] 合并分支 feat/android-glass-desktop-style
