@@ -12,6 +12,7 @@ app/                role startup, TLS identity, IPC wiring
         +--> internal/server    primary protocol state machine, edge routing
         +--> internal/client    secondary protocol state machine, input synthesis
         +--> internal/protocol  framing, messages, clipboard chunking
+        +--> internal/transport TCP/QUIC listeners and dialers (net.Conn streams)
         +--> internal/config    YAML settings, paths, settings manager
         +--> internal/input     platform keyboard/mouse/clipboard backends
         +--> internal/secure    TLS identities and SHA-256 fingerprint pinning
