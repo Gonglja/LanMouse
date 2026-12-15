@@ -96,6 +96,7 @@ func Start(opts Options) (*Core, error) {
 		if err != nil { return nil, fmt.Errorf("tls identity: %w", err) }
 		log.Info("tls identity loaded", "fingerprint", id.Fingerprint)
 	}
+	useQUIC := quicEnabled(m, log)
 	backend := input.New()
 	core.Input = backend
 	if err := backend.Start(); err != nil { log.Warn("native input backend unavailable", "error", err) }
@@ -135,6 +136,7 @@ func Start(opts Options) (*Core, error) {
 			Config: cfg, Settings: m.Values, Input: backend, Log: log,
 			ProtocolName: protocolDisplayName(m), Port: m.Values.IntDefaulted(config.KeyCorePort),
 			ListenAddr: m.Values.Get(config.KeyCoreInterface), TLSConfig: tlsCfg,
+			QUIC: useQUIC,
 			ClipboardEnabled: m.Values.BoolDefaulted(config.KeyServerEnableClipboard),
 			MaxClipboardKB: m.Values.IntDefaulted(config.KeyServerClipboardSize) * 1024,
 			RelativeMoves: m.Values.BoolDefaulted(config.KeyServerRelativeMouse),
@@ -164,6 +166,7 @@ func Start(opts Options) (*Core, error) {
 			Settings: m.Values, Input: backend, Log: log,
 			ServerHosts: hosts,
 			Port: m.Values.IntDefaulted(config.KeyCorePort), TLSConfig: tlsCfg,
+			QUIC: useQUIC,
 			Name: m.Values.GetDefaulted(config.KeyCoreComputerName),
 		})
 		go func(){ if err := cl.Run(); err != nil { log.Error("client stopped", "error", err) } }()
@@ -195,6 +198,17 @@ func protocolDisplayName(m *config.Manager) string {
 	case "synergy", "Synergy": return "Synergy"
 	default: return "Barrier"
 	}
+}
+
+// quicEnabled reports whether the QUIC transport should be used for this
+// run. QUIC mandates TLS 1.3, so it is disabled whenever TLS is off.
+func quicEnabled(m *config.Manager, log *logging.Logger) bool {
+	if !m.Values.BoolDefaulted(config.KeyCoreQuic) { return false }
+	if !m.Values.BoolDefaulted(config.KeySecurityTLS) {
+		if log != nil { log.Warn("quic transport disabled because TLS is disabled; using TCP only") }
+		return false
+	}
+	return true
 }
 
 // Stop cleanly shuts down the core.
