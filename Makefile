@@ -55,7 +55,7 @@ build-all:
 # Package one platform's binaries into dist/lan-mouse-<version>-<os>-<arch>.zip
 # and record its SHA-256 in dist/checksums.txt.
 dist: build
-	$(GO) run ./tools/dist -version "$(VERSION)" -goos "$(GOOS)" -goarch "$(GOARCH)" -bin "$(OUTDIR)" -out "$(DISTDIR)"
+	GOOS= GOARCH= $(GO) run ./tools/dist -version "$(VERSION)" -goos "$(GOOS)" -goarch "$(GOARCH)" -bin "$(OUTDIR)" -out "$(DISTDIR)"
 
 mobile-aar:
 	@mkdir -p android/app/libs
