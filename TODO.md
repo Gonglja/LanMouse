@@ -33,3 +33,17 @@
 - [x] 最终验证（Go/Android 单测与 assembleDebug）
 - [x] 部署到 15 Ultra（versionCode 19）并验证弹层打开/返回关闭
 - [x] 合并分支 feat/android-settings-sheet
+
+# Android 玻璃质感 + 桌面 GUI 风格对齐
+
+- [x] 探索项目上下文（Android 玻璃/模糊、MyGO 主题与样式）
+- [x] 提供可视化伴侣（Visual Companion）
+- [x] 澄清问题（玻璃方向、桌面对齐方式、模糊实现）
+- [x] 提出方案并获得批准（通透浅玻璃 + 模糊；桌面保留侧边栏对齐视觉语言）
+- [x] 编写设计文档并提交
+- [x] 规格自审
+- [x] 用户审阅规格
+- [x] 进入实现计划（writing-plans）
+- [x] 执行实现计划：GlassBlur + 资源 + 背景/布局 + 弹层模糊 + 桌面主题与样式
+- [x] 最终验证（Go 单测、Android 单测与 assembleDebug）
+- [ ] 合并分支 feat/android-glass-desktop-style
