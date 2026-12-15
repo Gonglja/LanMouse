@@ -2,8 +2,11 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/root"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@color/bg">
+    android:layout_height="match_parent">
+
+    <com.lanmouse.GlassBackdropView
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
 
     <ScrollView
         android:id="@+id/scrollView"
@@ -75,6 +78,8 @@
                 android:layout_marginBottom="16dp"
                 android:background="@drawable/bg_status_neutral"
                 android:clipToOutline="true"
+                android:elevation="4dp"
+                android:outlineSpotShadowColor="@color/glass_shadow"
                 android:orientation="vertical"
                 android:padding="16dp">
 
@@ -152,8 +157,10 @@
                 android:clickable="true"
                 android:clipToOutline="true"
                 android:focusable="true"
+                android:elevation="2dp"
                 android:foreground="?android:attr/selectableItemBackground"
                 android:gravity="center_vertical"
+                android:outlineSpotShadowColor="@color/glass_shadow"
                 android:orientation="horizontal"
                 android:padding="12dp">
 
@@ -221,16 +228,26 @@
                 android:textStyle="bold"
                 android:visibility="gone" />
 
-            <TextView
-                android:id="@+id/statusDetail"
-                android:layout_width="wrap_content"
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="2dp"
                 android:layout_marginTop="14dp"
-                android:fontFamily="monospace"
-                android:textColor="@color/text_secondary"
-                android:textIsSelectable="true"
-                android:textSize="11sp" />
+                android:background="@drawable/bg_card"
+                android:clipToOutline="true"
+                android:elevation="2dp"
+                android:outlineSpotShadowColor="@color/glass_shadow"
+                android:orientation="vertical"
+                android:padding="12dp">
+
+                <TextView
+                    android:id="@+id/statusDetail"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:textColor="@color/text_secondary"
+                    android:textIsSelectable="true"
+                    android:textSize="11sp" />
+            </LinearLayout>
         </LinearLayout>
     </ScrollView>
 
@@ -243,7 +260,7 @@
         android:layout_marginBottom="20dp"
         android:background="@drawable/bg_gear_button"
         android:contentDescription="@string/settings_title"
-        android:elevation="4dp"
+        android:elevation="6dp"
         android:scaleType="centerInside"
         android:src="@drawable/ic_tune"
         android:tint="@color/on_state_primary" />
