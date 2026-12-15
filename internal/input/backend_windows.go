@@ -74,13 +74,14 @@ type WindowsBackend struct {
 	heldMu sync.Mutex
 	heldMods uint16
 	pressed map[uint16]bool
-	// suppress is set while remote input controls this desktop.
+	// suppress is set while remote input controls this desktop (swallow local input).
 	suppress atomic.Bool
+	// capture is set on a server while the cursor is on a secondary computer:
+	// local motion is swallowed, recentred and reported as relative deltas.
+	capture atomic.Bool
 	// hook state for relative mouse capture (guarded by hookMu).
 	hookMu sync.Mutex
-	haveLastPt bool
-	lastPt point
-	synthX, synthY int
+	captureState captureTracker
 	// modifier state observed from the low-level keyboard hook (hookMu).
 	modMask uint16
 }
@@ -264,20 +265,45 @@ func (b *WindowsBackend) pollClipboard() {
 	for { select { case <-b.stop: return; case <-t.C: seq, _, _ := procGetClipboardSequenceNumber.Call(); if uint32(seq) != b.lastSeq { b.lastSeq = uint32(seq); select { case b.clipboard <- 0: default: } } } }
 }
 
-// SuppressLocal swallows local physical input while a remote computer is active.
-func (b *WindowsBackend) SuppressLocal(v bool) {
-	b.suppress.Store(v)
+// SuppressLocal swallows local physical input while a remote computer is
+// active. It never moves the cursor: a client must keep the cursor exactly
+// where the server's absolute moves put it.
+func (b *WindowsBackend) SuppressLocal(v bool) { b.suppress.Store(v) }
+
+// CaptureCursor captures the local cursor on a server: motion is reported as
+// relative deltas. Swallowed mouse-move events never move the real cursor, so
+// it stays parked at the screen centre and cannot stall at an edge.
+func (b *WindowsBackend) CaptureCursor(v bool) {
+	b.capture.Store(v)
 	b.hookMu.Lock()
-	b.haveLastPt = false
 	if v {
 		r := b.Shape()
 		c := centerPoint(r)
-		b.lastPt = c
-		b.haveLastPt = true
-		b.synthX, b.synthY = 0, 0
+		b.captureState.reset()
 		procSetCursorPos.Call(uintptr(c.X), uintptr(c.Y))
 	}
 	b.hookMu.Unlock()
+}
+
+// captureTracker accumulates relative motion from swallowed hook events. A
+// swallowed move never changes the real cursor, so each hook point is the real
+// cursor position plus that packet's delta; deltas are measured against the
+// real cursor, not the previous proposed point.
+type captureTracker struct {
+	synthX, synthY int
+}
+
+func (t *captureTracker) reset() { t.synthX, t.synthY = 0, 0 }
+
+func (t *captureTracker) delta(proposed, actual point) (int, int, bool) {
+	dx := int(proposed.X - actual.X)
+	dy := int(proposed.Y - actual.Y)
+	if dx == 0 && dy == 0 {
+		return 0, 0, false
+	}
+	t.synthX += dx
+	t.synthY += dy
+	return t.synthX, t.synthY, true
 }
 
 func centerPoint(r image.Rectangle) point {

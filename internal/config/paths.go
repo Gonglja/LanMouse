@@ -17,7 +17,7 @@ type Paths struct {
 	PortableFile string
 }
 
-// DefaultPaths returns the standard per-platform search locations.
+// DefaultPaths returns the platform-specific settings locations.
 func DefaultPaths() Paths {
 	home, _ := os.UserHomeDir()
 	var userDir, systemDir string
@@ -37,18 +37,18 @@ func DefaultPaths() Paths {
 		systemDir = "/etc/LanMouse"
 	}
 	exe, _ := os.Executable()
-	portable := filepath.Join(filepath.Dir(exe), "settings", "lan-mouse.conf")
-	state := filepath.Join(userDir, "lan-mouse.state")
-	if x := os.Getenv("XDG_STATE_HOME"); x != "" && runtime.GOOS != "windows" { state = filepath.Join(x, "LanMouse", "lan-mouse.state") }
+	portable := filepath.Join(filepath.Dir(exe), "settings", "settings.yaml")
+	state := filepath.Join(userDir, "state.yaml")
+	if x := os.Getenv("XDG_STATE_HOME"); x != "" && runtime.GOOS != "windows" { state = filepath.Join(x, "LanMouse", "state.yaml") }
 	return Paths{
 		UserDir: userDir, SystemDir: systemDir,
-		UserFile: filepath.Join(userDir, "lan-mouse.conf"),
-		SystemFile: filepath.Join(systemDir, "lan-mouse.conf"),
+		UserFile: filepath.Join(userDir, "settings.yaml"),
+		SystemFile: filepath.Join(systemDir, "settings.yaml"),
 		StateFile: state, PortableFile: portable,
 	}
 }
 
-// ResolveSettingsFile finds the first existing settings file using the standard search order.
+// ResolveSettingsFile finds the first existing settings file (portable, user, system).
 func (p Paths) ResolveSettingsFile() string {
 	if b, err := os.Stat(p.PortableFile); err == nil && !b.IsDir() { return p.PortableFile }
 	if b, err := os.Stat(p.UserFile); err == nil && !b.IsDir() { return p.UserFile }

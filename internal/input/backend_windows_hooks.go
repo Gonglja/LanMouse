@@ -105,7 +105,7 @@ func windowsKeyboardProc(nCode int, wParam uintptr, lParam uintptr) uintptr {
 				if b.entered.Load() {
 					select { case b.events <- ev: default: }
 				}
-				swallow = b.suppress.Load()
+				swallow = b.suppress.Load() || b.capture.Load()
 			}
 		}
 	}
@@ -122,11 +122,17 @@ func windowsMouseProc(nCode int, wParam uintptr, lParam uintptr) uintptr {
 			m := (*msLLHook)(unsafe.Pointer(lParam)) //nolint:govet // Win32 callback pointer
 			if m.Flags&llmhfInjected == 0 {
 				suppress := b.suppress.Load()
+				capture := b.capture.Load()
+				swallowAll := suppress || capture
 				switch wParam {
 				case wmMouseMove:
-					if suppress {
+					if capture {
 						swallow = true
 						b.emitRelativeMove(m.Pt)
+					} else if suppress {
+						// Swallow only: never recentre the cursor that the
+						// remote server is positioning with absolute moves.
+						swallow = true
 					} else if b.entered.Load() {
 						select { case b.events <- Event{Kind: EventMouseMove, X: int(m.Pt.X), Y: int(m.Pt.Y)}: default: }
 					}
@@ -148,8 +154,7 @@ func windowsMouseProc(nCode int, wParam uintptr, lParam uintptr) uintptr {
 						if b.entered.Load() {
 							select { case b.events <- ev: default: }
 						}
-						swallow = suppress && ev.Kind != EventWheel
-						if suppress && ev.Kind == EventWheel { swallow = true }
+						swallow = swallowAll
 					}
 				}
 			}
@@ -161,30 +166,20 @@ func windowsMouseProc(nCode int, wParam uintptr, lParam uintptr) uintptr {
 }
 
 // emitRelativeMove converts swallowed local mouse movement into synthetic
-// absolute coordinates whose deltas drive the remote cursor. The local cursor
-// is recentred when it approaches a screen edge so motion never stalls.
+// absolute coordinates whose deltas drive the remote cursor. Because the hook
+// swallows the move, Windows leaves the real cursor untouched; the hook point
+// is the real cursor plus this packet's motion, so the delta is measured
+// against the real cursor position obtained from GetCursorPos.
 func (b *WindowsBackend) emitRelativeMove(pt point) {
+	var actual point
+	procGetCursorPos.Call(uintptr(unsafe.Pointer(&actual)))
 	b.hookMu.Lock()
-	defer b.hookMu.Unlock()
-	if !b.haveLastPt {
-		b.lastPt = pt
-		b.haveLastPt = true
+	sx, sy, ok := b.captureState.delta(pt, actual)
+	b.hookMu.Unlock()
+	if !ok {
 		return
 	}
-	dx := int32(pt.X - b.lastPt.X)
-	dy := int32(pt.Y - b.lastPt.Y)
-	b.lastPt = pt
-	if dx == 0 && dy == 0 { return }
-	b.synthX += int(dx)
-	b.synthY += int(dy)
-	r := b.Shape()
-	c := centerPoint(r)
-	// Recentre when the cursor gets close to an edge so it cannot stall there.
-	if pt.X <= int32(r.Min.X+2) || pt.X >= int32(r.Max.X-3) || pt.Y <= int32(r.Min.Y+2) || pt.Y >= int32(r.Max.Y-3) {
-		procSetCursorPos.Call(uintptr(c.X), uintptr(c.Y))
-		b.lastPt = c
-	}
-	ev := Event{Kind: EventMouseMove, X: b.synthX, Y: b.synthY}
+	ev := Event{Kind: EventMouseMove, X: sx, Y: sy}
 	select { case b.events <- ev: default: }
 }
 

@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+
+	"github.com/lan-mouse/lan-mouse/serverconfig"
 )
 
 // Manager coordinates the main settings file and state file.
@@ -16,7 +18,7 @@ type Manager struct {
 	StateFile string
 }
 
-// Open loads the settings file (or an explicit override).
+// Open loads the YAML settings file (or an explicit override).
 func Open(explicit string) (*Manager, error) {
 	p := DefaultPaths()
 	file := explicit
@@ -26,7 +28,7 @@ func Open(explicit string) (*Manager, error) {
 	if v.Get(KeyCoreComputerName) == "" { v.Set(KeyCoreComputerName, ComputerName("")) }
 	state := New()
 	statePath := p.StateFile
-	if explicit != "" { statePath = filepath.Join(filepath.Dir(file), "lan-mouse.state") }
+	if explicit != "" { statePath = filepath.Join(filepath.Dir(file), "state.yaml") }
 	_ = state.Load(statePath)
 	return &Manager{Values: v, State: state, Paths: p, File: file, StateFile: statePath}, nil
 }
@@ -59,7 +61,7 @@ func (m *Manager) TrustedClientsPath() string { return filepath.Join(m.TLSDir(),
 // EffectiveServerConfigPath resolves the external or generated server config.
 func (m *Manager) EffectiveServerConfigPath() string {
 	if m.Values.BoolDefaulted(KeyServerExternalConfig) && m.Values.Get(KeyServerExternalConfigFile) != "" { return m.Values.Get(KeyServerExternalConfigFile) }
-	return filepath.Join(m.SettingsPath(), "server.conf")
+	return filepath.Join(m.SettingsPath(), "server.yaml")
 }
 
 // EnsureLayoutConfig writes a default server config when none exists.
@@ -67,7 +69,8 @@ func (m *Manager) EnsureLayoutConfig() error {
 	path := m.EffectiveServerConfigPath()
 	if _, err := os.Stat(path); err == nil { return nil }
 	name := m.Values.GetDefaulted(KeyCoreComputerName)
-	content := "section: links\n\t" + name + ":\nend\n\nsection: options\nend\n"
+	cfg := serverconfig.New()
+	if name != "" { _ = cfg.AddComputer(name) }
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { return err }
-	return os.WriteFile(path, []byte(content), 0o600)
+	return os.WriteFile(path, []byte(cfg.Format()), 0o600)
 }

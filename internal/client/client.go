@@ -210,8 +210,10 @@ func (c *Client) handle(conn net.Conn, p []byte) error {
 		c.mu.Lock(); c.sequence = seq; c.active = true; c.mu.Unlock()
 		c.setLocalSuppressed(true)
 		if err := c.opts.Input.Enter(mask); err != nil { return err }
+		c.log.Info("entered by server", "x", int(int16(x)), "y", int(int16(y)))
 		return c.opts.Input.MoveCursor(int(int16(x)), int(int16(y)))
 	case "COUT":
+		c.log.Info("left by server")
 		c.mu.Lock(); c.active = false; c.mu.Unlock()
 		c.setLocalSuppressed(false)
 		if err := c.opts.Input.Leave(); err != nil { return err }

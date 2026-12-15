@@ -11,10 +11,12 @@
   键鼠/滚轮转发、剪贴板所有权与广播、多客户端跟踪、协议选项负载。
 - 从属/客户端模式：自动连接与重试、多主机故障切换、TLS 对端认证、输入合成、
   相对/绝对鼠标移动、滚轮缩放/反转、剪贴板收发、服务端布局同步。
-- Lan Mouse INI 设置兼容：便携模式解析、状态文件、电脑命名、TLS 自签名身份生成、
-  SHA-256 指纹与指纹数据库。
-- Lan Mouse 服务端配置（`section: links`、`section: options`）：区间式链接、
-  别名、合法性校验、重叠拒绝以及格式化输出。- 面向 core 与 daemon 的换行分隔本地 IPC，包括命令处理、日志级别/配置更新
+- YAML 设置（`settings.yaml`）：便携模式解析、状态文件（`state.yaml`）、
+  电脑命名、TLS 自签名身份生成、SHA-256 指纹与指纹数据库。
+- YAML 服务端配置（`server.yaml`）：区间式链接、别名、快捷键、合法性校验、
+  重叠拒绝以及格式化输出。
+- 按角色分离的桌面界面：入口页询问本机作为服务端还是客户端，每种角色只显示
+  自己相关的页面和设置。- 面向 core 与 daemon 的换行分隔本地 IPC，包括命令处理、日志级别/配置更新
   以及进程监督控制。
 - 命令行工具：`lan-mouse-core`、`lan-mouse-daemon`、`lan-mouse-gui`、`lan-mouse`。
 - 原生 MyGO 桌面管理界面：托盘集成、全局快捷键、启停控制、电脑/布局管理、
@@ -63,13 +65,13 @@ Windows PowerShell 也可用 `build.ps1`（支持 `-GOOS` / `-GOARCH`）：
 服务端：
 
 ```powershell
-./bin/lan-mouse-core.exe server --settings C:\path\to\lan-mouse.conf
+./bin/lan-mouse-core.exe server --settings C:\path\to\settings.yaml
 ```
 
 客户端：
 
 ```powershell
-./bin/lan-mouse-core.exe client --settings C:\path\to\lan-mouse.conf
+./bin/lan-mouse-core.exe client --settings C:\path\to\settings.yaml
 ```
 
 管理界面（原生桌面窗口）：
@@ -78,9 +80,9 @@ Windows PowerShell 也可用 `build.ps1`（支持 `-GOOS` / `-GOARCH`）：
 ./bin/lan-mouse-gui.exe
 ```
 
-`lan-mouse-core` 读取 Lan Mouse 标准设置位置。Windows 下为
-`%APPDATA%\LanMouse\lan-mouse.conf`，生成的服务器配置位于
-`C:\ProgramData\LanMouse\server.conf`（除非启用了外部配置）。
+`lan-mouse-core` 读取 YAML 设置文件。Windows 下的路径为
+`%APPDATA%\LanMouse\settings.yaml`，生成的服务器配置 `server.yaml`
+与当前生效的设置文件放在同一目录，除非启用了外部配置。
 协议默认端口为 **24800**。
 
 ## 平台支持

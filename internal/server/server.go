@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"math"
 	"net"
 	"os/exec"
 	"runtime"
@@ -90,6 +91,10 @@ type Server struct {
 	primary *Client
 	position image.Point
 	remotePos image.Point
+	// remoteFX/remoteFY hold the fractional client cursor position so scaled
+	// motion between screens of different sizes does not drift.
+	remoteFX float64
+	remoteFY float64
 	lastPrimary image.Point
 	seq uint32
 	stop chan struct{}
@@ -278,8 +283,14 @@ func (s *Server) removeClient(c *Client) {
 }
 
 // setLocalSuppressed asks the input backend to swallow local physical input
-// while a remote computer drives the cursor and keyboard.
+// while a remote computer drives the cursor and keyboard. On the server the
+// cursor is also captured so physical motion becomes relative deltas; a plain
+// SuppressLocal would swallow motion without ever reporting it.
 func (s *Server) setLocalSuppressed(v bool) {
+	if cap, ok := s.opts.Input.(input.CursorCapturer); ok {
+		cap.CaptureCursor(v)
+		return
+	}
 	if sup, ok := s.opts.Input.(input.Suppressor); ok {
 		sup.SuppressLocal(v)
 	}
@@ -464,26 +475,133 @@ func (s *Server) handleEvent(ev input.Event) {
 }
 
 func (s *Server) onSecondaryMove(x, y int, active *Client) {
+	shape := active.shape()
+	if shape.Empty() { shape = image.Rect(0, 0, 1920, 1080) }
+	primary := s.opts.Input.Shape()
+	scaleX, scaleY := 1.0, 1.0
+	if primary.Dx() > 0 && shape.Dx() > 0 { scaleX = float64(shape.Dx()) / float64(primary.Dx()) }
+	if primary.Dy() > 0 && shape.Dy() > 0 { scaleY = float64(shape.Dy()) / float64(primary.Dy()) }
+
 	s.posMu.Lock()
 	dx, dy := x-s.lastPrimary.X, y-s.lastPrimary.Y
 	s.lastPrimary = image.Pt(x, y)
 	if dx == 0 && dy == 0 { s.posMu.Unlock(); return }
-	s.remotePos.X += dx
-	s.remotePos.Y += dy
-	pos := s.remotePos
+	s.remoteFX += float64(dx) * scaleX
+	s.remoteFY += float64(dy) * scaleY
+	pos := image.Pt(int(math.Round(s.remoteFX)), int(math.Round(s.remoteFY)))
+	s.remotePos = pos
 	s.posMu.Unlock()
-	shape := active.shape()
-	if shape.Empty() { shape = image.Rect(0, 0, 1920, 1080) }
 	if pos.X < shape.Min.X || pos.X >= shape.Max.X || pos.Y < shape.Min.Y || pos.Y >= shape.Max.Y {
-		active.send(protocol.Simple(protocol.MsgCLeave))
-		s.clientsMu.Lock(); s.active = s.primary; s.clientsMu.Unlock()
-		s.setLocalSuppressed(false)
-		center := center(s.opts.Input.Shape())
-		s.posMu.Lock(); s.position = center; s.lastPrimary = center; s.posMu.Unlock()
-		_ = s.opts.Input.MoveCursor(center.X, center.Y)
+		s.returnToPrimary(active, shape, pos)
 		return
 	}
-	active.send(protocol.MouseRelativeMove(int32(dx), int32(dy)))
+	// Absolute moves keep the real client cursor identical to the server's
+	// model: relative SendInput deltas are pointer-accelerated on Windows and
+	// drift out of sync, making parts of the client screen unreachable.
+	if s.log != nil { s.log.Debug("secondary move", "client", active.Name, "x", pos.X, "y", pos.Y, "dx", dx, "dy", dy) }
+	active.send(protocol.MouseMove(int32(pos.X), int32(pos.Y)))
+}
+
+// edgeFraction returns the normalised 0..1 position of coord along an edge
+// spanning span pixels starting at min.
+func edgeFraction(coord, min, span int) float64 {
+	if span <= 1 {
+		return 0.5
+	}
+	f := float64(coord-min) / float64(span-1)
+	if f < 0 {
+		f = 0
+	}
+	if f > 1 {
+		f = 1
+	}
+	return f
+}
+
+// primaryReturnPoint picks where the local cursor reappears after leaving a
+// secondary across exitDir. The secondary lies on that side of the primary, so
+// the primary's facing edge is the opposite side, nudged one pixel inward so
+// incidental motion along the edge does not immediately re-enter the secondary.
+func primaryReturnPoint(r image.Rectangle, exitDir serverconfig.Direction, frac float64) image.Point {
+	if r.Empty() {
+		return image.Point{}
+	}
+	if frac < 0 {
+		frac = 0
+	}
+	if frac > 1 {
+		frac = 1
+	}
+	x := r.Min.X + int(math.Round(frac*float64(r.Dx()-1)))
+	y := r.Min.Y + int(math.Round(frac*float64(r.Dy()-1)))
+	switch exitDir {
+	case serverconfig.Left: // primary is left of the secondary: enter on its right edge
+		x = r.Max.X - 2
+	case serverconfig.Right: // primary is right of the secondary: enter on its left edge
+		x = r.Min.X + 1
+	case serverconfig.Top: // primary is above the secondary: enter on its bottom edge
+		y = r.Max.Y - 2
+	case serverconfig.Bottom: // primary is below the secondary: enter on its top edge
+		y = r.Min.Y + 1
+	}
+	if x < r.Min.X {
+		x = r.Min.X
+	}
+	if x >= r.Max.X {
+		x = r.Max.X - 1
+	}
+	if y < r.Min.Y {
+		y = r.Min.Y
+	}
+	if y >= r.Max.Y {
+		y = r.Max.Y - 1
+	}
+	return image.Pt(x, y)
+}
+
+// returnToPrimary hands control back to the primary when the remote cursor
+// leaves the secondary screen, placing the local cursor on the facing primary
+// edge at the mapped position instead of warping it to the screen centre.
+func (s *Server) returnToPrimary(active *Client, shape image.Rectangle, pos image.Point) {
+	exitDir := serverconfig.Right
+	frac := 0.5
+	switch {
+	case pos.X < shape.Min.X:
+		exitDir = serverconfig.Left
+		frac = edgeFraction(pos.Y, shape.Min.Y, shape.Dy())
+	case pos.X >= shape.Max.X:
+		exitDir = serverconfig.Right
+		frac = edgeFraction(pos.Y, shape.Min.Y, shape.Dy())
+	case pos.Y < shape.Min.Y:
+		exitDir = serverconfig.Top
+		frac = edgeFraction(pos.X, shape.Min.X, shape.Dx())
+	case pos.Y >= shape.Max.Y:
+		exitDir = serverconfig.Bottom
+		frac = edgeFraction(pos.X, shape.Min.X, shape.Dx())
+	}
+	s.log.Info("secondary cursor left screen", "client", active.Name, "x", pos.X, "y", pos.Y, "shape", shape.String())
+	active.send(protocol.Simple(protocol.MsgCLeave))
+	s.clientsMu.Lock()
+	s.active = s.primary
+	s.clientsMu.Unlock()
+	s.setLocalSuppressed(false)
+
+	// Follow the reverse link when the server config has one so interval
+	// mappings round-trip; otherwise reuse the fraction on the facing edge.
+	mapped := frac
+	if name, m, ok := s.opts.Config.Neighbor(active.Name, exitDir, frac); ok {
+		if dest := s.computer(name); dest == s.primary {
+			mapped = m
+		}
+	}
+	pt := primaryReturnPoint(s.opts.Input.Shape(), exitDir, mapped)
+	s.posMu.Lock()
+	s.position = pt
+	s.lastPrimary = pt
+	s.remotePos = pt
+	s.remoteFX, s.remoteFY = float64(pt.X), float64(pt.Y)
+	s.posMu.Unlock()
+	_ = s.opts.Input.MoveCursor(pt.X, pt.Y)
 }
 
 func (s *Server) sendToActive(payload []byte) { s.clientsMu.Lock(); c := s.active; s.clientsMu.Unlock(); if c != nil && !c.primary { c.send(payload) } }
@@ -491,29 +609,46 @@ func (s *Server) sendToActive(payload []byte) { s.clientsMu.Lock(); c := s.activ
 func (s *Server) onPrimaryMove(x, y int) {
 	r := s.opts.Input.Shape()
 	s.posMu.Lock(); s.position = image.Pt(x, y); s.posMu.Unlock()
+	// Cursor coordinates are clamped to [Min, Max-1], so the outermost pixel of
+	// an edge is the trigger for crossing to a linked neighbor.
+	maxX, maxY := r.Max.X-1, r.Max.Y-1
 	var dir serverconfig.Direction
 	switch {
-	case x < r.Min.X: dir = serverconfig.Left
-	case x >= r.Max.X: dir = serverconfig.Right
-	case y < r.Min.Y: dir = serverconfig.Top
-	case y >= r.Max.Y: dir = serverconfig.Bottom
+	case x <= r.Min.X: dir = serverconfig.Left
+	case x >= maxX: dir = serverconfig.Right
+	case y <= r.Min.Y: dir = serverconfig.Top
+	case y >= maxY: dir = serverconfig.Bottom
 	default:
 		s.clientsMu.Lock(); if s.active != nil && !s.active.primary { s.active.send(protocol.MouseMove(int32(x), int32(y))) }; s.clientsMu.Unlock(); return
 	}
+	// Left/right edges are vertical, so the shared-edge position runs along y;
+	// top/bottom edges are horizontal and run along x.
 	pos := 0.5
-	if dir == serverconfig.Left || dir == serverconfig.Right { if r.Dx() > 0 { pos = float64(x-r.Min.X)/float64(r.Dx()) } } else { if r.Dy() > 0 { pos = float64(y-r.Min.Y)/float64(r.Dy()) } }
+	if dir == serverconfig.Left || dir == serverconfig.Right {
+		if r.Dy() > 1 { pos = float64(y-r.Min.Y) / float64(r.Dy()-1) }
+	} else {
+		if r.Dx() > 1 { pos = float64(x-r.Min.X) / float64(r.Dx()-1) }
+	}
+	if pos < 0 { pos = 0 }; if pos > 1 { pos = 1 }
 	name, mapped, ok := s.opts.Config.Neighbor(s.computerName(), dir, pos)
 	if !ok { return }
 	dest := s.computer(name); if dest == nil || dest.primary { return }
-	var ex, ey int
-	if lc := dest.cursor(); true {
-		ex, ey = lc.X, lc.Y
-	}
+	s.log.Info("primary edge crossing", "dir", dir.Name(), "pos", pos, "neighbor", name, "mapped", mapped)
 	shape := dest.shape()
+	if shape.Empty() { shape = image.Rect(0, 0, 1920, 1080) }
+	var ex, ey int
 	if dir == serverconfig.Left || dir == serverconfig.Right {
-		ex = int(float64(shape.Min.X) + mapped*float64(shape.Dx()))
+		switch dir {
+		case serverconfig.Right: ex = shape.Min.X
+		case serverconfig.Left: ex = shape.Max.X - 1
+		}
+		ey = shape.Min.Y + int(mapped*float64(shape.Dy()-1))
 	} else {
-		ey = int(float64(shape.Min.Y) + mapped*float64(shape.Dy()))
+		switch dir {
+		case serverconfig.Bottom: ey = shape.Min.Y
+		case serverconfig.Top: ey = shape.Max.Y - 1
+		}
+		ex = shape.Min.X + int(mapped*float64(shape.Dx()-1))
 	}
 	s.switchToAt(dest, ex, ey)
 }
@@ -548,6 +683,7 @@ func (s *Server) switchToAt(dest *Client, x, y int) bool {
 	s.seq++
 	seq := s.seq
 	s.remotePos = image.Pt(x, y)
+	s.remoteFX, s.remoteFY = float64(x), float64(y)
 	if dest.primary {
 		s.lastPrimary = s.position
 	} else {
@@ -556,6 +692,7 @@ func (s *Server) switchToAt(dest *Client, x, y int) bool {
 	}
 	s.posMu.Unlock()
 	s.setLocalSuppressed(!dest.primary)
+	s.log.Info("switch computer", "to", dest.Name, "primary", dest.primary, "x", x, "y", y)
 	dest.send(protocol.Enter(int32(x), int32(y), seq, s.opts.Input.ActiveModifiers()))
 	if s.opts.EnableEnterCommand { go runConfigured(s.opts.EnterCommand) }
 	if s.opts.EnableExitCommand { go runConfigured(s.opts.ExitCommand) }

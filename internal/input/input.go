@@ -88,6 +88,15 @@ type Suppressor interface {
 	SuppressLocal(bool)
 }
 
+// CursorCapturer is optionally implemented by backends that can capture the
+// local cursor and report physical motion as relative events (server mode).
+// CaptureCursor differs from SuppressLocal: it recentres the local cursor and
+// converts motion into relative deltas, while SuppressLocal only swallows
+// input (used by a secondary client receiving absolute remote cursor moves).
+type CursorCapturer interface {
+	CaptureCursor(bool)
+}
+
 // Noop is a deterministic backend used by tests and headless diagnostics.
 type Noop struct {
 	events chan Event

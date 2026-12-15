@@ -5,6 +5,7 @@ go 1.27.3
 require (
 	github.com/Microsoft/go-winio v0.6.2
 	github.com/egoist/mygo v1.0.0-beta.13
+	gopkg.in/yaml.v3 v3.0.1
 )
 
 require (
@@ -17,4 +18,3 @@ require (
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.43.0 // indirect
 )
-

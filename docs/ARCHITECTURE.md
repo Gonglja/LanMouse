@@ -12,13 +12,13 @@ app/                role startup, TLS identity, IPC wiring
         +--> internal/server    primary protocol state machine, edge routing
         +--> internal/client    secondary protocol state machine, input synthesis
         +--> internal/protocol  framing, messages, clipboard chunking
-        +--> internal/config    INI, paths, settings manager
+        +--> internal/config    YAML settings, paths, settings manager
         +--> internal/input     platform keyboard/mouse/clipboard backends
         +--> internal/secure    TLS identities and SHA-256 fingerprint pinning
         +--> internal/ipc       newline-delimited local control channel
         +--> internal/hotkey    input-filter rule syntax
         +--> internal/layout     screen routing helpers
-serverconfig/               server links/options parser
+serverconfig/               YAML server links/options/hotkeys config
 ```
 
 ## Threading model
@@ -48,7 +48,9 @@ in DCLP strings.
 
 ## Desktop UI boundary
 
-The management UI in `internal/gui` is built with `github.com/egoist/mygo`
+The management UI opens on a role chooser (server or client). Server and
+client views are separate: each role only renders its own pages and settings.
+The UI in `internal/gui` is built with `github.com/egoist/mygo`
 (`mygo.Window`, `ui` widgets and signals, tray, notifications, dialogs, and
 global shortcuts). It talks to the core through the same `config`, `app`, and
 `ipc` packages as the CLI tools, so the protocol and server/client core remain

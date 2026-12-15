@@ -1,19 +1,16 @@
-// Package config reads and writes INI settings compatible with the wire protocol configuration format.
+// Package config reads and writes YAML settings.
 package config
 
 import (
-	"bufio"
 	"fmt"
-	"os"
-	"path/filepath"
-	"strconv"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 )
 
-// Values stores normalized INI keys. Keys are joined with "/" and section is
-// represented as the first path component, matching QSettings' logical keys.
+// Values stores normalized settings. Keys are joined with "/" and section is
+// represented as the first path component.
 type Values struct {
 	mu     sync.RWMutex
 	values map[string]string
@@ -30,91 +27,12 @@ func (v *Values) Path() string { v.mu.RLock(); defer v.mu.RUnlock(); return v.pa
 // SetPath changes the backing file path.
 func (v *Values) SetPath(path string) { v.mu.Lock(); defer v.mu.Unlock(); v.path = path }
 
-// Load reads an INI file if it exists. Missing files leave values empty.
-func (v *Values) Load(path string) error {
-	v.mu.Lock(); defer v.mu.Unlock()
-	v.path = path
-	v.values = map[string]string{}
-	v.order = nil
-	f, err := os.Open(path)
-	if err != nil {
-		if os.IsNotExist(err) { return nil }
-		return err
-	}
-	defer f.Close()
-	section := ""
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 4096), 4*1024*1024)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || strings.HasPrefix(line, ";") || strings.HasPrefix(line, "#") { continue }
-		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
-			section = strings.TrimSpace(line[1:len(line)-1]); continue
-		}
-		i := strings.IndexByte(line, '=')
-		if i < 0 { continue }
-		key := strings.TrimSpace(line[:i]); val := strings.TrimSpace(line[i+1:])
-		if section != "" { key = section + "/" + key }
-		key = normalizeKey(key)
-		if _, ok := v.values[key]; !ok { v.order = append(v.order, key) }
-		v.values[key] = unquote(val)
-	}
-	return sc.Err()
-}
-
-// Save atomically writes the settings in INI format.
-func (v *Values) Save() error {
-	v.mu.RLock()
-	path := v.path
-	values := make(map[string]string, len(v.values))
-	order := append([]string(nil), v.order...)
-	for k, val := range v.values { values[k] = val }
-	v.mu.RUnlock()
-	if path == "" { return nil }
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { return err }
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".lan-mouse-*.tmp")
-	if err != nil { return err }
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	sections := map[string][]string{}
-	var sectionOrder []string
-	seen := map[string]bool{}
-	add := func(key string) {
-		key = normalizeKey(key)
-		sec := ""
-		name := key
-		if i := strings.IndexByte(key, '/'); i >= 0 { sec, name = key[:i], key[i+1:] }
-		if !seen[sec] { seen[sec] = true; sectionOrder = append(sectionOrder, sec) }
-		sections[sec] = append(sections[sec], name+"="+escapeValue(values[key]))
-	}
-	for _, k := range order { if _, ok := values[k]; ok { add(k) } }
-	for k := range values { if !contains(order, k) { add(k) } }
-	for _, sec := range sectionOrder {
-		if sec != "" { fmt.Fprintf(tmp, "[%s]\n", sec) }
-		for _, line := range sections[sec] { fmt.Fprintln(tmp, line) }
-		fmt.Fprintln(tmp)
-	}
-	if err := tmp.Close(); err != nil { return err }
-	return os.Rename(tmpName, path)
-}
-
-func contains(xs []string, s string) bool { for _, x := range xs { if x == s { return true } }; return false }
-
 func normalizeKey(k string) string {
 	k = strings.TrimSpace(k)
 	k = strings.ReplaceAll(k, "\\", "/")
 	return strings.Trim(k, "/")
 }
 
-func unquote(s string) string {
-	if len(s) >= 2 && ((s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'')) { return s[1:len(s)-1] }
-	return s
-}
-func escapeValue(s string) string {
-	if s == "" { return "" }
-	if strings.ContainsAny(s, " \t\n\r;") { return strconv.Quote(s) }
-	return s
-}
 
 // Has reports whether a key exists.
 func (v *Values) Has(key string) bool { v.mu.RLock(); defer v.mu.RUnlock(); _, ok := v.values[normalizeKey(key)]; return ok }

@@ -70,6 +70,7 @@ type App struct {
 	lang            *ui.Signal[string]
 	langRev         *ui.Signal[int]
 	page            *ui.Signal[string]
+	role            *ui.Signal[string]
 	mode            *ui.Signal[string]
 	computerName    *ui.Signal[string]
 	interfaceAddr   *ui.Signal[string]
@@ -158,6 +159,7 @@ func New(settingsFile string) (*App, error) {
 	setUILang(mygo.App.Locale())
 	a.initSignals()
 	a.loadSignals()
+	a.role.Set(normalizeMode(a.mode.Peek()))
 	a.rebuildComputers()
 	a.reloadServerConfig()
 	a.refreshSecurity()
@@ -173,6 +175,7 @@ func New(settingsFile string) (*App, error) {
 
 func (a *App) initSignals() {
 	a.page = ui.NewSignal("overview")
+	a.role = ui.NewSignal("server")
 	a.lang = ui.NewSignal(normalizeLang(mygo.App.Locale()))
 	a.langRev = ui.NewSignal(0)
 	a.mode = ui.NewSignal("server")
@@ -240,6 +243,25 @@ func (a *App) initSignals() {
 		a.gridCells[i] = &gridCell{Computer: ui.NewSignal(""), Over: ui.NewSignal(false)}
 	}
 }
+
+// setRole switches the active role tab, stopping any running core first.
+func (a *App) setRole(role string) {
+	role = normalizeMode(role)
+	if a.role != nil && a.role.Peek() == role {
+		return
+	}
+	if a.coreRunning() {
+		a.stopFromUI()
+	}
+	a.role.Set(role)
+	a.mode.Set(role)
+	a.page.Set("overview")
+	a.notice.Set("")
+	a.refreshSecurity()
+}
+
+func (a *App) isServer() bool { return a.role != nil && a.role.Peek() == "server" }
+func (a *App) isClient() bool { return a.role != nil && a.role.Peek() == "client" }
 
 func normalizeMode(s string) string {
 	if strings.EqualFold(strings.TrimSpace(s), "client") {
@@ -545,9 +567,22 @@ func (a *App) generateIdentity() error {
 
 func (a *App) readTrusted() string {
 	var b strings.Builder
-	entries := []struct{ label, path string }{
-		{tr("Trusted clients (server)"), a.manager.TrustedClientsPath()},
-		{tr("Trusted servers (client)"), a.manager.TrustedServersPath()},
+	type entry struct{ label, path string }
+	var entries []entry
+	role := ""
+	if a.role != nil {
+		role = a.role.Peek()
+	}
+	switch role {
+	case "server":
+		entries = append(entries, entry{tr("Trusted clients (server)"), a.manager.TrustedClientsPath()})
+	case "client":
+		entries = append(entries, entry{tr("Trusted servers (client)"), a.manager.TrustedServersPath()})
+	default:
+		entries = append(entries,
+			entry{tr("Trusted clients (server)"), a.manager.TrustedClientsPath()},
+			entry{tr("Trusted servers (client)"), a.manager.TrustedServersPath()},
+		)
 	}
 	for _, e := range entries {
 		b.WriteString(e.label + "\n" + e.path + "\n")
@@ -571,7 +606,16 @@ func (a *App) readTrusted() string {
 }
 
 func (a *App) clearTrusted() error {
-	for _, p := range []string{a.manager.TrustedClientsPath(), a.manager.TrustedServersPath()} {
+	paths := []string{a.manager.TrustedClientsPath(), a.manager.TrustedServersPath()}
+	if a.role != nil {
+		switch a.role.Peek() {
+		case "server":
+			paths = []string{a.manager.TrustedClientsPath()}
+		case "client":
+			paths = []string{a.manager.TrustedServersPath()}
+		}
+	}
+	for _, p := range paths {
 		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 			return err
 		}
@@ -608,28 +652,13 @@ func (a *App) writeServerConfig(text string) error {
 }
 
 func formatHotkeyRule(h dc.Hotkey) string {
-	out := h.Condition + "=" + strings.Join(h.Actions, ",")
-	if len(h.Release) > 0 {
-		out += ";" + strings.Join(h.Release, ",")
-	}
-	return out
+	return dc.FormatHotkey(h)
 }
 
 func parseHotkeyRule(line string) (dc.Hotkey, error) {
-	line = strings.TrimSpace(line)
-	if line == "" {
-		return dc.Hotkey{}, fmt.Errorf("%s", tr("hotkey rule is empty"))
-	}
-	cfg, err := dc.Parse(strings.NewReader("section: options\n" + line + "\nend\n"))
+	h, err := dc.ParseHotkeyRule(line)
 	if err != nil {
-		return dc.Hotkey{}, err
-	}
-	if len(cfg.Hotkeys) == 0 {
-		return dc.Hotkey{}, fmt.Errorf(tr("not a valid input-filter rule: %q"), line)
-	}
-	h := cfg.Hotkeys[0]
-	if strings.TrimSpace(h.Condition) == "" || len(h.Actions) == 0 {
-		return dc.Hotkey{}, fmt.Errorf("%s", tr("hotkey needs a condition and an action"))
+		return dc.Hotkey{}, fmt.Errorf("%s", tr(err.Error()))
 	}
 	return h, nil
 }
@@ -1041,6 +1070,11 @@ func (a *App) startFromUI(mode string) {
 		return
 	}
 	a.mode.Set(normalizeMode(mode))
+	if a.role != nil && a.role.Peek() != normalizeMode(mode) {
+		a.role.Set(normalizeMode(mode))
+		a.page.Set("overview")
+		a.notice.Set("")
+	}
 	if err := a.applySettingsFromSignals(); err != nil {
 		a.busy.Store(false)
 		a.showError(tr("Invalid settings"), err)
@@ -1166,7 +1200,11 @@ func (a *App) computeSnapshot() snapshot {
 	if !st.Running {
 		s.status = tr("Stopped")
 		s.detail = tr("Core is not running.")
-		s.clients = tr("No clients connected.")
+		if a.isClient() {
+			s.clients = tr("Not connected.")
+		} else {
+			s.clients = tr("No clients connected.")
+		}
 		s.active = "—"
 		return s
 	}

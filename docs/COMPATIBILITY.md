@@ -24,15 +24,19 @@
 
 ## Configuration
 
-- INI keys use `section/option` names.
+Configuration files are YAML and are not compatible with the legacy INI or
+`.conf` formats.
+
+- `settings.yaml` stores `core`, `client`, `server`, `security` and `log`
+  sections, a `computers` list, a `layout.cells` grid, and a `hotkeys` list.
+- `server.yaml` stores `computers`, `aliases`, `links`, `options`,
+  `globalOptions` and `hotkeys`.
 - Search order: portable settings, user settings, system settings.
-- Windows settings path: `%APPDATA%\LanMouse\lan-mouse.conf`.
+- Windows settings path: `%APPDATA%\LanMouse\settings.yaml`.
+- Unix user path: `$XDG_CONFIG_HOME/LanMouse/settings.yaml` or
+  `~/.config/LanMouse/settings.yaml`.
 - Generated files (server config, TLS identity, logs) live next to the active
   settings file on every platform, so no administrator rights are required.
-- Unix user path: `$XDG_CONFIG_HOME/LanMouse/lan-mouse.conf` or
-  `~/.config/LanMouse/lan-mouse.conf`.
-- Server links use `section: links`, host blocks, and
-  `side(start,end) = target(start,end)` intervals in percent.
 - Overlapping source intervals on the same edge are rejected.
 
 ## Local IPC

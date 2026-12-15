@@ -108,13 +108,10 @@ func Start(opts Options) (*Core, error) {
 		if !cfg.IsComputer(m.Values.GetDefaulted(config.KeyCoreComputerName)) {
 			_ = cfg.AddComputer(m.Values.GetDefaulted(config.KeyCoreComputerName))
 		}
-		// Every client must be listed in the server configuration.
-		// Add configured GUI computers so a freshly generated config can accept them.
-		for _, group := range m.Values.Groups() {
-			if !strings.HasPrefix(group, "computer_") { continue }
-			name := m.Values.Get(group + "/name")
-			if name == "" { name = strings.TrimPrefix(group, "computer_") }
-			if !cfg.IsComputer(name) { _ = cfg.AddComputer(name) }
+		// Every client must be listed in the server configuration. Add
+		// configured GUI computers so a freshly generated config accepts them.
+		for _, name := range m.Values.KnownComputers() {
+			if name != "" && !cfg.IsComputer(name) { _ = cfg.AddComputer(name) }
 		}
 		var tlsCfg *tls.Config
 		if m.Values.BoolDefaulted(config.KeySecurityTLS) {
