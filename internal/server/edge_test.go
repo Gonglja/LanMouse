@@ -392,3 +392,60 @@ func TestServerUsesCursorCapture(t *testing.T) {
 		t.Fatalf("SuppressLocal should not be used by the server, got %v", cb.suppress)
 	}
 }
+
+// Leaving a secondary across an edge that has no linked neighbor must keep the
+// cursor pinned on that edge instead of wrapping around to the far side of the
+// primary screen.
+func TestSecondaryExitWithoutNeighborDoesNotWrapToPrimary(t *testing.T) {
+	cfg := serverconfig.New()
+	_ = cfg.AddComputer("host")
+	_ = cfg.AddComputer("client1")
+	if err := cfg.AddLink(serverconfig.Link{
+		Computer: "host", Side: serverconfig.Left,
+		Src: serverconfig.Interval{Start: 0, End: 1},
+		Target: "client1", Dst: serverconfig.Interval{Start: 0, End: 1},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	settings := config.New()
+	settings.Set(config.KeyCoreComputerName, "host")
+	primary := newRecordingBackend()
+	s := New(Options{
+		Config: cfg, Settings: settings, Input: primary,
+		Log: logging.New("error", ""), Port: 0, ListenAddr: "127.0.0.1:0",
+	})
+	if err := s.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Stop() })
+
+	clientSettings := config.New()
+	clientSettings.Set(config.KeyCoreComputerName, "client1")
+	cb := newRecordingBackend()
+	cl := client.New(client.Options{
+		Settings: clientSettings, Input: cb, Log: logging.New("error", ""),
+		ServerHosts: []string{"127.0.0.1"},
+		Port:        s.Addr().(*net.TCPAddr).Port,
+		Name:        "client1",
+	})
+	go func() { _ = cl.Run() }()
+	t.Cleanup(cl.Stop)
+	waitForClient(t, s, "client1")
+
+	// Enter client1 from the primary's left edge.
+	primary.Inject(input.Event{Kind: input.EventMouseMove, X: 0, Y: 540})
+	waitUntil(t, func() bool { return s.ActiveName() == "client1" }, "did not switch to client1")
+	waitUntil(t, func() bool { return cb.lastCursor().X == 1919 }, "client cursor did not enter at right edge")
+
+	// Keep pushing left past the client's left edge; nothing is linked there.
+	primary.Inject(input.Event{Kind: input.EventMouseMove, X: -2500, Y: 0})
+	time.Sleep(100 * time.Millisecond)
+
+	if got := s.ActiveName(); got != "client1" {
+		t.Fatalf("active = %q, want client1 (cursor wrapped across unlinked edge)", got)
+	}
+	if got := primary.lastCursor(); got != (image.Point{}) {
+		t.Fatalf("primary cursor moved to %v; want no reposition on unlinked exit", got)
+	}
+	waitUntil(t, func() bool { return cb.lastCursor().X == 0 }, "client cursor was not pinned at its left edge")
+}

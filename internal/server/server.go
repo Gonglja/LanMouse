@@ -555,7 +555,7 @@ func (s *Server) onSecondaryMove(x, y int, active *Client) {
 	s.remotePos = pos
 	s.posMu.Unlock()
 	if pos.X < shape.Min.X || pos.X >= shape.Max.X || pos.Y < shape.Min.Y || pos.Y >= shape.Max.Y {
-		s.returnToPrimary(active, shape, pos)
+		s.handleSecondaryExit(active, shape, pos)
 		return
 	}
 	// Absolute moves keep the real client cursor identical to the server's
@@ -622,41 +622,147 @@ func primaryReturnPoint(r image.Rectangle, exitDir serverconfig.Direction, frac 
 	return image.Pt(x, y)
 }
 
-// returnToPrimary hands control back to the primary when the remote cursor
-// leaves the secondary screen, placing the local cursor on the facing primary
-// edge at the mapped position instead of warping it to the screen centre.
-func (s *Server) returnToPrimary(active *Client, shape image.Rectangle, pos image.Point) {
-	exitDir := serverconfig.Right
-	frac := 0.5
+// exitEdge classifies an out-of-bounds remote cursor position into the edge
+// that was crossed and the 0..1 fraction along that edge.
+func exitEdge(shape image.Rectangle, pos image.Point) (serverconfig.Direction, float64) {
 	switch {
 	case pos.X < shape.Min.X:
-		exitDir = serverconfig.Left
-		frac = edgeFraction(pos.Y, shape.Min.Y, shape.Dy())
+		return serverconfig.Left, edgeFraction(pos.Y, shape.Min.Y, shape.Dy())
 	case pos.X >= shape.Max.X:
-		exitDir = serverconfig.Right
-		frac = edgeFraction(pos.Y, shape.Min.Y, shape.Dy())
+		return serverconfig.Right, edgeFraction(pos.Y, shape.Min.Y, shape.Dy())
 	case pos.Y < shape.Min.Y:
-		exitDir = serverconfig.Top
-		frac = edgeFraction(pos.X, shape.Min.X, shape.Dx())
-	case pos.Y >= shape.Max.Y:
-		exitDir = serverconfig.Bottom
-		frac = edgeFraction(pos.X, shape.Min.X, shape.Dx())
+		return serverconfig.Top, edgeFraction(pos.X, shape.Min.X, shape.Dx())
+	default:
+		return serverconfig.Bottom, edgeFraction(pos.X, shape.Min.X, shape.Dx())
 	}
-	s.log.Info("secondary cursor left screen", "client", active.Name, "x", pos.X, "y", pos.Y, "shape", shape.String())
+}
+
+func oppositeDirection(d serverconfig.Direction) serverconfig.Direction {
+	switch d {
+	case serverconfig.Left:
+		return serverconfig.Right
+	case serverconfig.Right:
+		return serverconfig.Left
+	case serverconfig.Top:
+		return serverconfig.Bottom
+	default:
+		return serverconfig.Top
+	}
+}
+
+// reverseLinkFraction resolves a secondary -> primary exit using only the
+// primary -> secondary link (configs that don't declare the mirrored link).
+// The exit position is mapped from the secondary's destination interval back
+// onto the primary's source interval.
+func reverseLinkFraction(cfg *serverconfig.Config, primaryName, clientName string, exitDir serverconfig.Direction, frac float64) (float64, bool) {
+	p := cfg.Resolve(primaryName)
+	c := cfg.Resolve(clientName)
+	want := oppositeDirection(exitDir)
+	for _, l := range cfg.Links {
+		if l.Computer != p || l.Target != c || l.Side != want {
+			continue
+		}
+		if frac < l.Dst.Start || frac > l.Dst.End {
+			continue
+		}
+		t := 0.0
+		if l.Dst.End > l.Dst.Start {
+			t = (frac - l.Dst.Start) / (l.Dst.End - l.Dst.Start)
+		}
+		return l.Src.Start + t*(l.Src.End-l.Src.Start), true
+	}
+	return 0, false
+}
+
+// entryPoint returns the pixel where the cursor enters a neighbor screen after
+// crossing exitDir at mapped fraction along the shared edge.
+func entryPoint(shape image.Rectangle, exitDir serverconfig.Direction, mapped float64) image.Point {
+	if shape.Empty() {
+		shape = image.Rect(0, 0, 1920, 1080)
+	}
+	if mapped < 0 {
+		mapped = 0
+	}
+	if mapped > 1 {
+		mapped = 1
+	}
+	var x, y int
+	if exitDir == serverconfig.Left || exitDir == serverconfig.Right {
+		if exitDir == serverconfig.Right {
+			x = shape.Min.X
+		} else {
+			x = shape.Max.X - 1
+		}
+		y = shape.Min.Y + int(math.Round(mapped*float64(shape.Dy()-1)))
+	} else {
+		if exitDir == serverconfig.Bottom {
+			y = shape.Min.Y
+		} else {
+			y = shape.Max.Y - 1
+		}
+		x = shape.Min.X + int(math.Round(mapped*float64(shape.Dx()-1)))
+	}
+	return image.Pt(x, y)
+}
+
+func clampInt(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+// handleSecondaryExit routes the cursor when it leaves a secondary screen.
+// Only a linked neighbor in the exit direction is a valid destination; with no
+// neighbor the cursor is pinned to the edge pixel so it never wraps around to
+// an unrelated side of the topology.
+func (s *Server) handleSecondaryExit(active *Client, shape image.Rectangle, pos image.Point) {
+	exitDir, frac := exitEdge(shape, pos)
+	cfg := s.currentConfig()
+	var dest *Client
+	mapped := 0.0
+	if name, m, ok := cfg.Neighbor(active.Name, exitDir, frac); ok {
+		dest = s.computer(name)
+		mapped = m
+	} else if m, ok := reverseLinkFraction(cfg, s.computerName(), active.Name, exitDir, frac); ok {
+		dest = s.primary
+		mapped = m
+	}
+	if dest != nil && dest != active {
+		if dest.primary {
+			s.returnToPrimary(active, exitDir, mapped)
+		} else {
+			pt := entryPoint(dest.shape(), exitDir, mapped)
+			s.switchToAt(dest, pt.X, pt.Y)
+		}
+		return
+	}
+	pt := image.Pt(
+		clampInt(pos.X, shape.Min.X, shape.Max.X-1),
+		clampInt(pos.Y, shape.Min.Y, shape.Max.Y-1),
+	)
+	s.posMu.Lock()
+	s.remotePos = pt
+	s.remoteFX, s.remoteFY = float64(pt.X), float64(pt.Y)
+	s.posMu.Unlock()
+	s.log.Info("secondary cursor hit unlinked edge", "client", active.Name, "dir", exitDir.Name(), "x", pt.X, "y", pt.Y)
+	active.send(protocol.MouseMove(int32(pt.X), int32(pt.Y)))
+}
+
+// returnToPrimary hands control back to the primary when the remote cursor
+// leaves the secondary across an edge linked to the primary, placing the local
+// cursor on the facing primary edge at the mapped position.
+func (s *Server) returnToPrimary(active *Client, exitDir serverconfig.Direction, mapped float64) {
+	s.log.Info("secondary cursor returned to primary", "client", active.Name, "dir", exitDir.Name())
 	active.send(protocol.Simple(protocol.MsgCLeave))
 	s.clientsMu.Lock()
 	s.active = s.primary
 	s.clientsMu.Unlock()
 	s.setLocalSuppressed(false)
 
-	// Follow the reverse link when the server config has one so interval
-	// mappings round-trip; otherwise reuse the fraction on the facing edge.
-	mapped := frac
-	if name, m, ok := s.currentConfig().Neighbor(active.Name, exitDir, frac); ok {
-		if dest := s.computer(name); dest == s.primary {
-			mapped = m
-		}
-	}
 	pt := primaryReturnPoint(s.opts.Input.Shape(), exitDir, mapped)
 	s.posMu.Lock()
 	s.position = pt
