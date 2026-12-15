@@ -2,6 +2,7 @@
 package client
 
 import (
+	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"github.com/lan-mouse/lan-mouse/internal/logging"
 	"github.com/lan-mouse/lan-mouse/internal/layout"
 	"github.com/lan-mouse/lan-mouse/internal/protocol"
+	"github.com/lan-mouse/lan-mouse/internal/transport"
 )
 
 // Options configures a secondary client.
@@ -25,6 +27,7 @@ type Options struct {
 	ServerHosts []string
 	Port int
 	TLSConfig *tls.Config
+	QUIC bool
 	Name string
 	ReconnectMin time.Duration
 	ReconnectMax time.Duration
@@ -49,6 +52,8 @@ type Client struct {
 	clipboard [protocol.ClipboardEnd]protocol.Clipboard
 	stop chan struct{}
 	lastClipboard [protocol.ClipboardEnd][]byte
+	quicProbeTimeout time.Duration
+	quicUnavailable  map[string]time.Time
 }
 
 // New creates a client.
@@ -60,7 +65,10 @@ func New(opts Options) *Client {
 	if opts.Name == "" { opts.Name = config.ComputerName(opts.Settings.GetDefaulted(config.KeyCoreComputerName)) }
 	if opts.ReconnectMin <= 0 { opts.ReconnectMin = time.Second }
 	if opts.ReconnectMax <= 0 { opts.ReconnectMax = 10 * time.Second }
-	return &Client{opts: opts, log: opts.Log, xScale: 1, yScale: 1, stop: make(chan struct{})}
+	return &Client{
+		opts: opts, log: opts.Log, xScale: 1, yScale: 1, stop: make(chan struct{}),
+		quicProbeTimeout: 2 * time.Second, quicUnavailable: map[string]time.Time{},
+	}
 }
 
 // Run connects and reconnects until Stop is called.
@@ -91,21 +99,49 @@ func (c *Client) connectOnce() error {
 		if host == "" { continue }
 		addr := host
 		if _, _, err := net.SplitHostPort(addr); err != nil { addr = net.JoinHostPort(host, fmt.Sprint(c.opts.Port)) }
-		d := net.Dialer{Timeout: 3 * time.Second}
-		conn, err := d.Dial("tcp", addr)
+		conn, transportName, err := c.dialHost(addr, host)
 		if err != nil { lastErr = err; continue }
-		if c.opts.TLSConfig != nil {
-			tc := tls.Client(conn, c.opts.TLSConfig)
-			if err := tc.Handshake(); err != nil { conn.Close(); lastErr = err; continue }
-			conn = tc
-		}
 		c.mu.Lock(); c.conn = conn; c.mu.Unlock()
-		c.log.Info("connected to server", "address", addr)
+		c.log.Info("connected to server", "address", addr, "transport", transportName)
 		err = c.serve(conn)
 		c.mu.Lock(); if c.conn == conn { c.conn = nil }; c.mu.Unlock()
 		return err
 	}
 	return lastErr
+}
+
+func (c *Client) quicUsable(host string) bool {
+	c.mu.Lock(); defer c.mu.Unlock()
+	if until, ok := c.quicUnavailable[host]; ok {
+		if time.Now().Before(until) { return false }
+		delete(c.quicUnavailable, host)
+	}
+	return true
+}
+
+func (c *Client) markQUICUnavailable(host string) {
+	c.mu.Lock(); defer c.mu.Unlock()
+	if c.quicUnavailable == nil { c.quicUnavailable = map[string]time.Time{} }
+	c.quicUnavailable[host] = time.Now().Add(10 * time.Minute)
+}
+
+func (c *Client) dialHost(addr, host string) (net.Conn, string, error) {
+	if c.opts.QUIC && c.quicUsable(host) {
+		probe := c.quicProbeTimeout
+		if probe <= 0 { probe = 2 * time.Second }
+		ctx, cancel := context.WithTimeout(context.Background(), probe)
+		conn, err := transport.DialQUIC(ctx, addr, c.opts.TLSConfig)
+		cancel()
+		if err == nil { return conn, "quic", nil }
+		if errors.Is(err, transport.ErrPeerRejected) { return nil, "quic", err }
+		c.log.Debug("quic dial failed, falling back to tcp", "host", host, "error", err)
+		c.markQUICUnavailable(host)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	conn, err := transport.DialTCP(ctx, addr, c.opts.TLSConfig)
+	if err != nil { return nil, "tcp", err }
+	return conn, "tcp", nil
 }
 
 func (c *Client) serve(conn net.Conn) error {

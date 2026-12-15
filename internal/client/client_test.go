@@ -1,11 +1,17 @@
 package client
 
 import (
+	"crypto/tls"
+	"errors"
+	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lan-mouse/lan-mouse/internal/input"
 	"github.com/lan-mouse/lan-mouse/internal/protocol"
+	"github.com/lan-mouse/lan-mouse/internal/secure"
+	"github.com/lan-mouse/lan-mouse/internal/transport"
 )
 
 func TestApplyOptions(t *testing.T) {
@@ -55,4 +61,72 @@ func TestClientDoesNotSuppressLocalInputWhenActive(t *testing.T) {
 	if len(b.suppress) != 0 {
 		t.Fatalf("client called SuppressLocal(%v); local keyboard must keep working", b.suppress)
 	}
+}
+
+func clientTestTLS(t *testing.T, peerCheck bool, prompt func(string) bool) *tls.Config {
+	t.Helper()
+	id, err := secure.LoadOrCreate(filepath.Join(t.TempDir(), "client.pem"), 2048)
+	if err != nil { t.Fatal(err) }
+	cfg := secure.ClientConfig(id, peerCheck)
+	return secure.ApplyClient(cfg, secure.PeerPolicy{Check: peerCheck, TrustPrompt: prompt})
+}
+
+func serverTestTLS(t *testing.T) *tls.Config {
+	t.Helper()
+	id, err := secure.LoadOrCreate(filepath.Join(t.TempDir(), "server.pem"), 2048)
+	if err != nil { t.Fatal(err) }
+	cfg := secure.ServerConfig(id, false)
+	cfg.ClientAuth = tls.NoClientCert
+	return cfg
+}
+
+func TestDialHostFallsBackToTCP(t *testing.T) {
+	ln, err := transport.ListenTCP("127.0.0.1:0", serverTestTLS(t))
+	if err != nil { t.Fatal(err) }
+	defer ln.Close()
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil { return }
+			_ = conn.Close()
+		}
+	}()
+	c := New(Options{Name: "client", QUIC: true, TLSConfig: clientTestTLS(t, false, nil)})
+	c.quicProbeTimeout = 150 * time.Millisecond
+	conn, tr, err := c.dialHost(ln.Addr().String(), "host")
+	if err != nil { t.Fatalf("dialHost: %v", err) }
+	_ = conn.Close()
+	if tr != "tcp" { t.Fatalf("transport = %q, want tcp", tr) }
+	if c.quicUsable("host") { t.Fatal("failed QUIC probe should cache host as QUIC-unavailable") }
+}
+
+func TestDialHostDoesNotFallBackOnPeerReject(t *testing.T) {
+	ln, err := transport.ListenQUIC("127.0.0.1:0", serverTestTLS(t))
+	if err != nil { t.Fatal(err) }
+	defer ln.Close()
+	go func() { _, _ = ln.Accept() }()
+	c := New(Options{Name: "client", QUIC: true, TLSConfig: clientTestTLS(t, true, func(string) bool { return false })})
+	c.quicProbeTimeout = time.Second
+	_, tr, err := c.dialHost(ln.Addr().String(), "host")
+	if !errors.Is(err, transport.ErrPeerRejected) {
+		t.Fatalf("expected ErrPeerRejected, got %v (transport %q)", err, tr)
+	}
+	if tr != "quic" { t.Fatalf("transport = %q, want quic", tr) }
+	if !c.quicUsable("host") { t.Fatal("peer rejection must not mark QUIC unavailable") }
+}
+
+func TestDialHostUsesTCPWhenQUICDisabled(t *testing.T) {
+	ln, err := transport.ListenTCP("127.0.0.1:0", nil)
+	if err != nil { t.Fatal(err) }
+	defer ln.Close()
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil { return }
+		_ = conn.Close()
+	}()
+	c := New(Options{Name: "client", QUIC: false})
+	conn, tr, err := c.dialHost(ln.Addr().String(), "host")
+	if err != nil { t.Fatalf("dialHost: %v", err) }
+	_ = conn.Close()
+	if tr != "tcp" { t.Fatalf("transport = %q, want tcp", tr) }
 }
