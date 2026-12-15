@@ -4,6 +4,7 @@ package app
 import (
 	"crypto/tls"
 	"fmt"
+	"image"
 	"os"
 	"os/exec"
 	"strings"
@@ -101,8 +102,10 @@ func Start(opts Options) (*Core, error) {
 	switch opts.Mode {
 	case ModeServer:
 		if err := m.EnsureLayoutConfig(); err != nil { return nil, err }
-		// Keep the internal GUI grid in sync with the configured computer groups.
-		m.Values.EnsureInternalGrid()
+		// Keep the internal monitor layout in sync with the local screen and
+		// migrate legacy grid settings on startup.
+		m.Values.EnsureMonitors(m.Values.GetDefaulted(config.KeyCoreComputerName), backend.Shape())
+		if err := m.Save(); err != nil { log.Warn("could not save monitor layout", "error", err) }
 		cfg, err := serverconfig.Load(m.EffectiveServerConfigPath())
 		if err != nil { return nil, err }
 		if !cfg.IsComputer(m.Values.GetDefaulted(config.KeyCoreComputerName)) {
@@ -119,7 +122,16 @@ func Start(opts Options) (*Core, error) {
 			tlsCfg = secure.ServerConfig(id, m.Values.BoolDefaulted(config.KeySecurityCheckPeers))
 			tlsCfg = secure.ApplyServer(tlsCfg, secure.PeerPolicy{Database: secure.TrustedDatabase{Path: m.TrustedClientsPath()}, Check: m.Values.BoolDefaulted(config.KeySecurityCheckPeers), Log: log, TrustPrompt: opts.TrustPrompt})
 		}
-		srv := server.New(server.Options{
+		var srv *server.Server
+		updateCfg := func(updated *serverconfig.Config) {
+			if srv != nil { srv.UpdateConfig(updated) }
+		}
+		autoRegister := func(name string, shape image.Rectangle) {
+			if err := autoAddClient(m, backend.Shape(), name, shape, log, updateCfg); err != nil {
+				log.Warn("auto-add client failed", "name", name, "error", err)
+			}
+		}
+		srv = server.New(server.Options{
 			Config: cfg, Settings: m.Values, Input: backend, Log: log,
 			ProtocolName: protocolDisplayName(m), Port: m.Values.IntDefaulted(config.KeyCorePort),
 			ListenAddr: m.Values.Get(config.KeyCoreInterface), TLSConfig: tlsCfg,
@@ -129,6 +141,8 @@ func Start(opts Options) (*Core, error) {
 			Hotkeys: hotkey.ParseRules(cfg.Hotkeys),
 			EnableEnterCommand: m.Values.BoolDefaulted(config.KeyCoreEnableEnterCommand), EnterCommand: m.Values.GetDefaulted(config.KeyCoreEnterCommand),
 			EnableExitCommand: m.Values.BoolDefaulted(config.KeyCoreEnableExitCommand), ExitCommand: m.Values.GetDefaulted(config.KeyCoreExitCommand),
+			OnClientConnected: autoRegister,
+			OnClientGeometry: autoRegister,
 		})
 		if err := srv.Start(); err != nil { return nil, err }
 		core.Server = srv

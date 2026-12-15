@@ -39,14 +39,24 @@ func TestHelloAndInfoHandshake(t *testing.T) {
 	if got := s.Clients(); len(got) != 1 || got[0] != "client1" { t.Fatalf("clients = %v", got) }
 }
 
-func TestUnknownClientRejected(t *testing.T) {
+func TestUnknownValidClientAccepted(t *testing.T) {
 	s := testServer(t)
 	conn, err := net.Dial("tcp", s.Addr().String()); if err != nil { t.Fatal(err) }
 	defer conn.Close()
 	p, _ := protocol.ReadPacket(conn); name, _, _, _ := protocol.ParseHello(p)
 	_ = protocol.WritePacket(conn, protocol.HelloBack(name, 1, 8, "stranger"))
 	p, err = protocol.ReadPacket(conn); if err != nil { t.Fatal(err) }
-	if protocol.Code(p) != protocol.MsgEUnknown { t.Fatalf("expected EUNK, got %q", protocol.Code(p)) }
+	if protocol.Code(p) != protocol.MsgQInfo { t.Fatalf("expected QINF for unknown valid client, got %q", protocol.Code(p)) }
+}
+
+func TestInvalidClientNameRejected(t *testing.T) {
+	s := testServer(t)
+	conn, err := net.Dial("tcp", s.Addr().String()); if err != nil { t.Fatal(err) }
+	defer conn.Close()
+	p, _ := protocol.ReadPacket(conn); name, _, _, _ := protocol.ParseHello(p)
+	_ = protocol.WritePacket(conn, protocol.HelloBack(name, 1, 8, "bad name!"))
+	p, err = protocol.ReadPacket(conn); if err != nil { t.Fatal(err) }
+	if protocol.Code(p) != protocol.MsgEUnknown { t.Fatalf("expected EUNK for invalid name, got %q", protocol.Code(p)) }
 }
 
 func TestDuplicateClientRejected(t *testing.T) {

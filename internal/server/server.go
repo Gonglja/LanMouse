@@ -42,6 +42,10 @@ type Options struct {
 	EnterCommand string
 	EnableExitCommand bool
 	ExitCommand string
+	// OnClientConnected runs after a client completes the handshake and is
+	// registered. OnClientGeometry runs when a client reports a new DINF size.
+	OnClientConnected func(name string, shape image.Rectangle)
+	OnClientGeometry  func(name string, shape image.Rectangle)
 }
 
 // Client represents one connected secondary computer.
@@ -85,6 +89,7 @@ type Server struct {
 	opts Options
 	log *logging.Logger
 	listener net.Listener
+	configMu sync.RWMutex
 	clientsMu sync.Mutex
 	clients map[string]*Client
 	active *Client
@@ -152,6 +157,19 @@ func (s *Server) Start() error {
 // Addr returns the listening address.
 func (s *Server) Addr() net.Addr { if s.listener == nil { return nil }; return s.listener.Addr() }
 
+// currentConfig returns the active server configuration safely.
+func (s *Server) currentConfig() *serverconfig.Config {
+	s.configMu.RLock(); defer s.configMu.RUnlock()
+	if s.opts.Config == nil { return serverconfig.New() }
+	return s.opts.Config
+}
+
+// UpdateConfig hot-swaps the active links/computers configuration.
+func (s *Server) UpdateConfig(cfg *serverconfig.Config) {
+	if cfg == nil { return }
+	s.configMu.Lock(); s.opts.Config = cfg; s.configMu.Unlock()
+}
+
 func (s *Server) computerName() string {
 	if n := s.opts.Settings.GetDefaulted(config.KeyCoreComputerName); n != "" { return config.ComputerName(n) }
 	return config.ComputerName("")
@@ -206,8 +224,10 @@ func (s *Server) handleConnection(raw net.Conn) {
 		_ = protocol.WritePacket(conn, protocol.Incompatible(protocol.MajorVersion, protocol.MinorVersion))
 		return
 	}
-	cn := s.opts.Config.Resolve(clientName)
-	if cn == "" { _ = protocol.WritePacket(conn, protocol.Simple(protocol.MsgEUnknown)); return }
+	cn := strings.TrimSpace(clientName)
+	if !serverconfig.ValidName(cn) { _ = protocol.WritePacket(conn, protocol.Simple(protocol.MsgEUnknown)); return }
+	if canonical := s.currentConfig().Resolve(cn); canonical != "" { cn = canonical }
+	if strings.EqualFold(cn, s.computerName()) { _ = protocol.WritePacket(conn, protocol.Simple(protocol.MsgEBusy)); return }
 	s.clientsMu.Lock()
 	_, exists := s.clients[cn]
 	s.clientsMu.Unlock()
@@ -248,6 +268,7 @@ func (s *Server) handleConnection(raw net.Conn) {
 	if err := protocol.WritePacket(conn, protocol.Simple(protocol.MsgCInfoAck)); err != nil { s.removeClient(client); return }
 	s.log.Info("client connected", "name", cn, "version", fmt.Sprintf("%d.%d", major, minor))
 	s.sendOptions(client)
+	if s.opts.OnClientConnected != nil { s.opts.OnClientConnected(cn, shape) }
 	_ = conn.SetReadDeadline(time.Time{})
 	done := make(chan struct{})
 	if minor >= 3 { go s.keepAlive(client, done) }
@@ -363,6 +384,7 @@ func (c *Client) readLoop(s *Server) {
 			if !cursor.In(shape) { cursor = center(shape) }
 			c.setGeometry(shape, cursor)
 			c.send(protocol.Simple(protocol.MsgCInfoAck))
+			if s.opts.OnClientGeometry != nil { s.opts.OnClientGeometry(c.Name, shape) }
 		case "QINF":
 			s.sendInfo(c)
 		case "CIAK", "CNOP", "CALV":
@@ -630,7 +652,7 @@ func (s *Server) returnToPrimary(active *Client, shape image.Rectangle, pos imag
 	// Follow the reverse link when the server config has one so interval
 	// mappings round-trip; otherwise reuse the fraction on the facing edge.
 	mapped := frac
-	if name, m, ok := s.opts.Config.Neighbor(active.Name, exitDir, frac); ok {
+	if name, m, ok := s.currentConfig().Neighbor(active.Name, exitDir, frac); ok {
 		if dest := s.computer(name); dest == s.primary {
 			mapped = m
 		}
@@ -671,7 +693,7 @@ func (s *Server) onPrimaryMove(x, y int) {
 		if r.Dx() > 1 { pos = float64(x-r.Min.X) / float64(r.Dx()-1) }
 	}
 	if pos < 0 { pos = 0 }; if pos > 1 { pos = 1 }
-	name, mapped, ok := s.opts.Config.Neighbor(s.computerName(), dir, pos)
+	name, mapped, ok := s.currentConfig().Neighbor(s.computerName(), dir, pos)
 	if !ok { return }
 	dest := s.computer(name); if dest == nil || dest.primary { return }
 	s.log.Info("primary edge crossing", "dir", dir.Name(), "pos", pos, "neighbor", name, "mapped", mapped)
@@ -708,7 +730,7 @@ func (s *Server) JumpTo(name string) bool {
 func (s *Server) SwitchDirection(dir serverconfig.Direction) bool {
 	s.clientsMu.Lock(); active := s.active; s.clientsMu.Unlock()
 	if active == nil { return false }
-	name, _, ok := s.opts.Config.Neighbor(active.Name, dir, 0.5); if !ok { return false }
+	name, _, ok := s.currentConfig().Neighbor(active.Name, dir, 0.5); if !ok { return false }
 	return s.JumpTo(name)
 }
 
