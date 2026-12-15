@@ -31,30 +31,40 @@ type Buffer struct {
 
 // NewBuffer creates a ring buffer retaining up to limit lines.
 func NewBuffer(limit int) *Buffer {
-	if limit <= 0 { limit = 1000 }
+	if limit <= 0 {
+		limit = 1000
+	}
 	return &Buffer{limit: limit}
 }
 
 // Write implements io.Writer and splits writes into lines.
 func (b *Buffer) Write(p []byte) (int, error) {
-	b.mu.Lock(); defer b.mu.Unlock()
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	s := b.part + string(p)
 	parts := strings.Split(s, "\n")
 	b.part = parts[len(parts)-1]
 	for _, line := range parts[:len(parts)-1] {
-		if line == "" { continue }
+		if line == "" {
+			continue
+		}
 		b.lines = append(b.lines, line)
 	}
-	if len(b.lines) > b.limit { b.lines = append([]string(nil), b.lines[len(b.lines)-b.limit:]...) }
+	if len(b.lines) > b.limit {
+		b.lines = append([]string(nil), b.lines[len(b.lines)-b.limit:]...)
+	}
 	return len(p), nil
 }
 
 // String returns the buffered lines joined by newlines.
 func (b *Buffer) String() string {
-	b.mu.RLock(); defer b.mu.RUnlock()
+	b.mu.RLock()
+	defer b.mu.RUnlock()
 	out := strings.Join(b.lines, "\n")
 	if b.part != "" {
-		if out != "" { out += "\n" }
+		if out != "" {
+			out += "\n"
+		}
 		out += b.part
 	}
 	return out
@@ -62,7 +72,10 @@ func (b *Buffer) String() string {
 
 // Clear removes buffered lines.
 func (b *Buffer) Clear() {
-	b.mu.Lock(); defer b.mu.Unlock(); b.lines = nil; b.part = ""
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.lines = nil
+	b.part = ""
 }
 
 // New creates a logger writing to stderr and optionally a file.
@@ -74,7 +87,9 @@ func NewWithBuffer(level string, logPath string, buf *Buffer) *Logger {
 	l.level.Set(ParseLevel(level))
 	var writers []io.Writer
 	writers = append(writers, os.Stderr)
-	if buf != nil { writers = append(writers, buf) }
+	if buf != nil {
+		writers = append(writers, buf)
+	}
 	if logPath != "" {
 		if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err == nil {
 			if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
@@ -83,10 +98,12 @@ func NewWithBuffer(level string, logPath string, buf *Buffer) *Logger {
 			}
 		}
 	}
-	handler := slog.NewTextHandler(io.MultiWriter(writers...), &slog.HandlerOptions{
+	handler := slog.NewTextHandler(fanout(writers), &slog.HandlerOptions{
 		Level: &l.level,
 		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
-			if a.Key == slog.TimeKey { a.Key = "time" }
+			if a.Key == slog.TimeKey {
+				a.Key = "time"
+			}
 			return a
 		},
 	})
@@ -94,13 +111,30 @@ func NewWithBuffer(level string, logPath string, buf *Buffer) *Logger {
 	return l
 }
 
+// fanout writes to every sink, ignoring individual failures so a broken sink
+// (for example stderr in a windowed GUI process) cannot starve the others.
+type fanout []io.Writer
+
+func (w fanout) Write(p []byte) (int, error) {
+	for _, sink := range w {
+		if sink != nil {
+			_, _ = sink.Write(p)
+		}
+	}
+	return len(p), nil
+}
+
 // ParseLevel accepts protocol-style and slog level names.
 func ParseLevel(s string) slog.Level {
 	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "debug", "verbose": return slog.LevelDebug
-	case "warn", "warning": return slog.LevelWarn
-	case "error", "critical", "crit": return slog.LevelError
-	default: return slog.LevelInfo
+	case "debug", "verbose":
+		return slog.LevelDebug
+	case "warn", "warning":
+		return slog.LevelWarn
+	case "error", "critical", "crit":
+		return slog.LevelError
+	default:
+		return slog.LevelInfo
 	}
 }
 
@@ -126,7 +160,12 @@ func (l *Logger) Error(msg string, args ...any) { l.text.Error(msg, args...) }
 func (l *Logger) Printf(format string, args ...any) { l.Info(fmt.Sprintf(format, args...)) }
 
 // Close closes the optional log file.
-func (l *Logger) Close() error { if l.file != nil { return l.file.Close() }; return nil }
+func (l *Logger) Close() error {
+	if l.file != nil {
+		return l.file.Close()
+	}
+	return nil
+}
 
 // Default returns a stderr logger for package-level fallbacks.
 func Default() *Logger { return New("info", "") }

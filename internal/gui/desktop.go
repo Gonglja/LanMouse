@@ -80,10 +80,10 @@ func (a *App) ShowWindow() {
 	}
 	w = mygo.NewWindow(mygo.WindowOptions{
 		Title:           "Lan Mouse",
-		Width:           1140,
-		Height:          780,
-		MinWidth:        900,
-		MinHeight:       580,
+		Width:           760,
+		Height:          520,
+		MinWidth:        600,
+		MinHeight:       390,
 		StateKey:        "lan-mouse-main",
 		BackgroundColor: "light-dark(#f5f5f7, #1c1c1e)",
 		Content:         ui.View(a.view),

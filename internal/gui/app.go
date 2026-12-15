@@ -135,6 +135,7 @@ type App struct {
 	gridCellCount    *ui.Signal[int]
 	gridCells        []*gridCell
 	monitors         *ui.Signal[[]layout.Monitor]
+	layoutZoom       *ui.Signal[float32]
 	lastClients      string
 	canvasEl         ui.Element
 	canvasMinX       int
@@ -251,6 +252,7 @@ func (a *App) initSignals() {
 		a.gridCells[i] = &gridCell{Computer: ui.NewSignal(""), Over: ui.NewSignal(false)}
 	}
 	a.monitors = ui.NewSignalFunc([]layout.Monitor(nil), nil)
+	a.layoutZoom = ui.NewSignal(float32(1))
 }
 
 // setRole switches the active role tab, stopping any running core first.

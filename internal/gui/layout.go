@@ -5,8 +5,8 @@ import (
 	"math"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 	"github.com/lan-mouse/lan-mouse/internal/layout"
 	dc "github.com/lan-mouse/lan-mouse/serverconfig"
 )
@@ -297,6 +297,39 @@ func (a *App) applyLayoutToConfig() {
 
 func (a *App) resetGridSignals() {}
 
+const (
+	layoutZoomMin = 0.2
+	layoutZoomMax = 5
+)
+
+// adjustLayoutZoom multiplies the layout canvas zoom, clamped to a useful range.
+func (a *App) adjustLayoutZoom(factor float32) {
+	if factor <= 0 || math.IsNaN(float64(factor)) || math.IsInf(float64(factor), 0) {
+		return
+	}
+	z := a.layoutZoom.Peek()
+	if z <= 0 {
+		z = 1
+	}
+	z *= factor
+	if z < layoutZoomMin {
+		z = layoutZoomMin
+	}
+	if z > layoutZoomMax {
+		z = layoutZoomMax
+	}
+	a.layoutZoom.Set(z)
+}
+
+func (a *App) resetLayoutZoom() { a.layoutZoom.Set(1) }
+
+func layoutZoomPercent(z float32) string {
+	if z <= 0 {
+		z = 1
+	}
+	return fmt.Sprintf("%d%%", int(math.Round(float64(z)*100)))
+}
+
 // monitorCanvas renders the free-form monitor arrangement canvas.
 func (a *App) monitorCanvas() {
 	mons := a.monitors.Get()
@@ -322,6 +355,14 @@ func (a *App) monitorCanvas() {
 	if scale < 0.02 {
 		scale = 0.02
 	}
+	zoom := a.layoutZoom.Get()
+	if zoom <= 0 {
+		zoom = 1
+	}
+	scale *= zoom
+	if scale < 0.01 {
+		scale = 0.01
+	}
 	a.canvasMinX, a.canvasMinY, a.canvasScale = minX, minY, scale
 
 	canvas := ui.Box().
@@ -332,7 +373,21 @@ func (a *App) monitorCanvas() {
 			s.Background(s.Palette.Background),
 			s.BorderWidth(1),
 			s.BorderColor(s.Palette.Border),
+			s.Overflow(s.Clip),
 		).
+		OnScroll(func(ev ui.ScrollEvent) bool {
+			_, dy := ev.Distance()
+			if dy == 0 {
+				return false
+			}
+			a.adjustLayoutZoom(float32(math.Exp(-float64(dy) * 0.003)))
+			return true
+		}).
+		OnPinch(func(pn ui.Pinch) {
+			if pn.Scale > 0 {
+				a.adjustLayoutZoom(pn.Scale)
+			}
+		}).
 		OnDrop(func(name string, at ui.Point) { a.dropComputerOnCanvas(name, at) })
 	a.canvasEl = canvas
 	canvas.Children(func() {

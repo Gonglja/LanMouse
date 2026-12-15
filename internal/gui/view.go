@@ -378,6 +378,13 @@ func (a *App) layoutView() {
 			ui.Button(tr("Refresh resolutions")).OnClick(a.refreshMonitorResolutions)
 			ui.PrimaryButton(tr("Apply layout")).OnClick(a.applyLayoutToConfig)
 		})
+		ui.Row().Style(rowStyle).Children(func() {
+			ui.Button("−").OnClick(func() { a.adjustLayoutZoom(1 / 1.25) })
+			ui.Text(func() string { return layoutZoomPercent(a.layoutZoom.Get()) }).Style(s.Of(s.Width(46), mutedStyle))
+			ui.Button("+").OnClick(func() { a.adjustLayoutZoom(1.25) })
+			ui.Button(tr("Reset zoom")).OnClick(a.resetLayoutZoom)
+			ui.Text(tr("Scroll over the canvas to zoom.")).Style(smallStyle)
+		})
 		ui.Divider()
 		ui.Dynamic(a.monitorCanvas)
 		ui.Text(tr("Placed monitors")).Style(sectionStyle)
