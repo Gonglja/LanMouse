@@ -1,11 +1,13 @@
 package gui
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/lan-mouse/lan-mouse/internal/version"
 )
 
 var (
@@ -516,6 +518,23 @@ func (a *App) settingsView() {
 			a.toggleRow(tr("Invert vertical scroll"), tr("Reverse vertical wheel direction."), a.invertY)
 		})
 	}
+	card(tr("Updates"), func() {
+		ui.Text(fmt.Sprintf("%s: v%s", tr("Current version"), version.Version)).Style(mutedStyle)
+		ui.Form(func() {
+			ui.Field(tr("Update mode"), func() {
+				ui.SelectNamed(a.updateMode, []string{updateModeAuto, updateModeManual, updateModeOff}, updateModeName).Label(tr("Update mode"))
+			})
+		})
+		ui.Row().Style(rowStyle).Children(func() {
+			secondaryAction(tr("Check now"), func() bool {
+				return a.updateMode.Get() == updateModeOff || a.updateBusySignal.Get()
+			}, a.manualUpdateCheck)
+			primaryAction(tr("Install update"), func() bool {
+				return !a.updateCanInstall.Get() || a.updateBusySignal.Get()
+			}, a.installAvailableUpdate)
+		})
+		ui.Text(a.updateStatus).Style(mutedStyle)
+	})
 	ui.Row().Style(rowStyle).Children(func() {
 		primaryAction(tr("Save settings"), nil, a.saveSettings)
 		ui.Text(a.notice).Style(s.Grow(1), mutedStyle)

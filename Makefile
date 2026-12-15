@@ -1,5 +1,6 @@
 GO ?= go
 BINDIR ?= bin
+DISTDIR ?= dist
 
 GOOS ?= $(shell $(GO) env GOOS)
 GOARCH ?= $(shell $(GO) env GOARCH)
@@ -15,9 +16,13 @@ EXE := $(if $(filter windows,$(GOOS)),.exe,)
 OUTDIR := $(BINDIR)/$(GOOS)-$(GOARCH)
 TARGETS := $(addprefix $(OUTDIR)/,$(addsuffix $(EXE),$(BINARIES)))
 
+VERSION ?= $(shell git describe --tags --always 2>/dev/null | sed 's/^v//')
+LDFLAGS ?=
+GUI_SUBSYSTEM := $(if $(filter windows,$(GOOS)),-H=windowsgui)
+
 PLATFORMS := windows/amd64 windows/arm64 linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 
-.PHONY: all build build-all test vet clean list-platforms android mobile-aar FORCE
+.PHONY: all build build-all dist test vet clean list-platforms android mobile-aar FORCE
 
 all: build
 
@@ -31,14 +36,14 @@ $(TARGETS): export CGO_ENABLED := $(CGO_ENABLED)
 $(TARGETS): export GOOS := $(GOOS)
 $(TARGETS): export GOARCH := $(GOARCH)
 
-# GUI subsystem on Windows: no console window when the desktop app starts.
-ifeq ($(GOOS),windows)
-$(OUTDIR)/lan-mouse-gui$(EXE): GOFLAGS += -ldflags=-H=windowsgui
-endif
-
 $(OUTDIR)/%$(EXE): FORCE
 	@mkdir -p $(OUTDIR)
-	$(GO) build $(GOFLAGS) -o $@ ./cmd/$*
+	$(GO) build -ldflags "$(LDFLAGS)" -o $@ ./cmd/$*
+
+# GUI subsystem on Windows: no console window when the desktop app starts.
+$(OUTDIR)/lan-mouse-gui$(EXE): FORCE
+	@mkdir -p $(OUTDIR)
+	$(GO) build -ldflags "$(strip $(GUI_SUBSYSTEM) $(LDFLAGS))" -o $@ ./cmd/lan-mouse-gui
 
 build-all:
 	@set -e; for p in $(PLATFORMS); do \
@@ -46,6 +51,11 @@ build-all:
 		echo "==> $$os/$$arch"; \
 		$(MAKE) --no-print-directory build GOOS=$$os GOARCH=$$arch; \
 	done
+
+# Package one platform's binaries into dist/lan-mouse-<version>-<os>-<arch>.zip
+# and record its SHA-256 in dist/checksums.txt.
+dist: build
+	$(GO) run ./tools/dist -version "$(VERSION)" -goos "$(GOOS)" -goarch "$(GOARCH)" -bin "$(OUTDIR)" -out "$(DISTDIR)"
 
 mobile-aar:
 	@mkdir -p android/app/libs
@@ -64,4 +74,4 @@ vet:
 	$(GO) vet ./...
 
 clean:
-	rm -rf $(BINDIR)
+	rm -rf $(BINDIR) $(DISTDIR)

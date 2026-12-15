@@ -113,7 +113,7 @@ type Asset struct{ Name, URL string }
 - 检测到新版本：
   - 手动检测与应用启动/定时自动检测均弹出原生对话框（`mygo.Dialog.Message`）：显示新版本号与 Release 说明摘要，按钮「稍后」「立即升级」。
   - 选择「立即升级」：后台下载 → 校验 → 解压 → 启动助手 → 退出应用。
-- 更新模式保存：随「保存设置」写入 `core/updateMode`；切换模式立即持久化并重启/停止自动检查循环。
+- 更新模式保存：随「保存设置」写入 `core/updateMode`，并唤醒自动检测循环重新评估。
 - 自动检测：
   - 应用就绪后启动后台 goroutine：`mode == auto` 时，若 `Due(lastCheck, now)` 则检查；之后每小时轮询一次是否已满 24 小时。
   - 每次检查（无论是否有更新或失败）写入 `core/updateLastCheck`。

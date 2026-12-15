@@ -59,6 +59,7 @@ func Run(autoStart bool) error {
 		a.setupTray()
 		a.registerShortcuts()
 		go a.pollLoop()
+		go a.updateLoop()
 		if autoStart {
 			a.startLastMode()
 		}

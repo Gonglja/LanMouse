@@ -12,3 +12,5 @@ android/app/build/
 android/local.properties
 android/app/libs/mobile.aar
 android/app/libs/mobile-sources.jar
+
+/dist/

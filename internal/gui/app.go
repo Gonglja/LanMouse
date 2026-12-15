@@ -23,6 +23,7 @@ import (
 	"github.com/lan-mouse/lan-mouse/internal/logging"
 	"github.com/lan-mouse/lan-mouse/internal/protocol"
 	"github.com/lan-mouse/lan-mouse/internal/secure"
+	"github.com/lan-mouse/lan-mouse/internal/updater"
 	"github.com/lan-mouse/lan-mouse/internal/version"
 	dc "github.com/lan-mouse/lan-mouse/serverconfig"
 )
@@ -111,6 +112,10 @@ type App struct {
 	invertY            *ui.Signal[bool]
 	preventSleep       *ui.Signal[bool]
 	autoStart          *ui.Signal[bool]
+	updateMode         *ui.Signal[string]
+	updateStatus       *ui.Signal[string]
+	updateBusySignal   *ui.Signal[bool]
+	updateCanInstall   *ui.Signal[bool]
 	heartbeatOn        *ui.Signal[bool]
 	win32Foreground    *ui.Signal[bool]
 
@@ -145,6 +150,13 @@ type App struct {
 	canvasMinX       int
 	canvasMinY       int
 	canvasScale      float32
+
+	updateMu        sync.Mutex
+	updateBusy      bool
+	updateRelease   *updater.Release
+	updateLastCheck time.Time
+	updateOptions   updater.Options
+	updateWake      chan struct{}
 }
 
 // New opens the settings and builds the native UI state.
@@ -170,6 +182,7 @@ func New(settingsFile string) (*App, error) {
 	}
 	a.log = logging.NewWithBuffer(level, a.logPath, a.logBuf)
 	setUILang(mygo.App.Locale())
+	a.updateWake = make(chan struct{}, 1)
 	a.initSignals()
 	a.loadSignals()
 	a.role.Set(normalizeMode(a.mode.Peek()))
@@ -228,6 +241,10 @@ func (a *App) initSignals() {
 	a.invertY = ui.NewSignal(false)
 	a.preventSleep = ui.NewSignal(false)
 	a.autoStart = ui.NewSignal(false)
+	a.updateMode = ui.NewSignal(updateModeAuto)
+	a.updateStatus = ui.NewSignal(tr("Never checked for updates."))
+	a.updateBusySignal = ui.NewSignal(false)
+	a.updateCanInstall = ui.NewSignal(false)
 	a.heartbeatOn = ui.NewSignal(true)
 	a.win32Foreground = ui.NewSignal(true)
 
@@ -346,6 +363,9 @@ func (a *App) loadSignals() {
 	a.invertY.Set(v.BoolDefaulted(config.KeyClientInvertYScroll))
 	a.preventSleep.Set(v.BoolDefaulted(config.KeyCorePreventSleep))
 	a.autoStart.Set(v.Bool(config.KeyCoreAutoStart, false))
+	a.updateMode.Set(normalizeUpdateMode(v.GetDefaulted(config.KeyCoreUpdateMode)))
+	a.updateLastCheck = parseLastCheck(v.Get(config.KeyCoreUpdateLastCheck))
+	a.updateStatus.Set(formatLastCheck(a.updateLastCheck))
 	a.heartbeatOn.Set(v.BoolDefaulted(config.KeyServerEnableHeartbeat))
 	a.win32Foreground.Set(v.BoolDefaulted(config.KeyServerWin32KeepForeground))
 
@@ -527,6 +547,7 @@ func (a *App) applySettingsFromSignals() error {
 	v.Set(config.KeyClientInvertYScroll, boolString(a.invertY.Peek()))
 	v.Set(config.KeyCorePreventSleep, boolString(a.preventSleep.Peek()))
 	v.Set(config.KeyCoreAutoStart, boolString(a.autoStart.Peek()))
+	v.Set(config.KeyCoreUpdateMode, normalizeUpdateMode(a.updateMode.Peek()))
 	v.Set(config.KeyServerEnableHeartbeat, boolString(a.heartbeatOn.Peek()))
 	v.Set(config.KeyServerWin32KeepForeground, boolString(a.win32Foreground.Peek()))
 	if err := a.manager.Save(); err != nil {
@@ -537,6 +558,7 @@ func (a *App) applySettingsFromSignals() error {
 	}
 	a.log.SetLevel(v.GetDefaulted(config.KeyLogLevel))
 	a.log.Info("settings saved", "file", a.manager.SettingsPath())
+	a.wakeUpdateLoop()
 	return nil
 }
 

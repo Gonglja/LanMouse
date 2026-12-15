@@ -175,6 +175,8 @@ const (
 	KeyCoreProcessMode             = "core/processMode"
 	KeyCorePreventSleep            = "core/preventSleep"
 	KeyCoreAutoStart               = "core/autoStart"
+	KeyCoreUpdateMode              = "core/updateMode"
+	KeyCoreUpdateLastCheck         = "core/updateLastCheck"
 	KeyCoreEnterCommand            = "core/enterCommand"
 	KeyCoreExitCommand             = "core/exitCommand"
 	KeyCoreEnableEnterCommand      = "core/enableEnterCommand"

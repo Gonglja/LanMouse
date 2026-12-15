@@ -49,6 +49,7 @@ make build-all            # 编译全部平台矩阵
 make test
 make vet
 make clean
+make dist GOOS=windows GOARCH=amd64 VERSION=1.0.0   # 打包 zip 并写入 dist/checksums.txt
 ```
 
 支持平台矩阵：`windows/amd64`、`windows/arm64`、`linux/amd64`、`linux/arm64`、
@@ -113,6 +114,29 @@ APK 输出：`android/app/build/outputs/apk/debug/app-debug.apk`。
 使用步骤：安装 APK → 开启无障碍服务 → 填写 PC 地址/端口/设备名 → 连接
 → 在 PC 端确认 Android 指纹。已知限制：PC 中文输入法产出的非 ASCII 文本
 无法通过按键注入，请在 Android 上使用剪贴板同步后粘贴。
+
+## 自动更新
+
+桌面 GUI 在设置页提供「更新」卡片，支持三种模式（`settings.yaml` 的
+`core/updateMode`）：
+
+- `auto`（默认）：启动时及运行中每天自动检测一次，发现新版本弹窗提示。
+- `manual`：仅在点击「立即检测」时检查。
+- `off`：关闭检测功能。
+
+选择「立即升级」后，程序从 GitHub Releases 下载对应平台压缩包，使用
+`checksums.txt` 校验 SHA-256，解压到设置目录的 `updates/<version>/bin/`，
+随后以 `--apply-update` 启动更新助手：等待旧进程退出 → 备份当前二进制到
+`backup-<旧版本>/` → 替换 4 个可执行文件 → 重启 GUI。
+上次检查时间记录在 `core/updateLastCheck`。
+
+## GitHub CI / 发布
+
+- `.github/workflows/ci.yml`：push / PR 时在 Linux 与 Windows 上运行
+  `go vet ./...`、`go test ./...`，并交叉编译 6 个平台。
+- `.github/workflows/release.yml`：推送 `v*` 标签时编译并打包发布资产：
+  `lan-mouse-<version>-<goos>-<goarch>.zip`（含 4 个平铺的可执行文件）与
+  `checksums.txt`，通过 `gh release create` 发布到 GitHub Releases。
 
 ## 平台支持
 
