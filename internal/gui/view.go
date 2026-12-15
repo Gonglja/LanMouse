@@ -440,6 +440,7 @@ func (a *App) hotkeysView() {
 			})
 			ui.Field(tr("Action parameter"), func() {
 				ui.TextInput(a.hotkeyActionParam).Placeholder(tr("computer, direction, key, command or text")).Label(tr("Action parameter"))
+				ui.Text(func() string { return hotkeyActionParamHint(a.hotkeyActionKind.Get()) }).Style(smallStyle)
 			})
 			ui.Field(tr("Actions"), func() {
 				ui.Row().Style(rowStyle).Children(func() {
@@ -459,6 +460,13 @@ func (a *App) hotkeysView() {
 			ui.Text(a.notice).Style(s.Grow(1), mutedStyle)
 		})
 		ui.Text(a.hotkeyApplied).Style(mutedStyle)
+	})
+	card(tr("Supported conditions and actions"), func() {
+		ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(4))).Children(func() {
+			for _, line := range hotkeyReferenceLines() {
+				ui.Text(line).Style(smallStyle).Selectable()
+			}
+		})
 	})
 	card(tr("Configured hotkeys"), func() {
 		ui.Show(func() bool { return len(a.hotkeyRows.Get()) == 0 }, func() {
@@ -518,43 +526,83 @@ func hotkeyMouseButtonName(button string) string {
 }
 
 func hotkeyActionKindName(kind string) string {
+	var label string
 	switch kind {
 	case "switchToScreen":
-		return tr("Action: switch to a computer")
+		label = tr("Action: switch to a computer")
 	case "switchInDirection":
-		return tr("Action: switch in a direction")
+		label = tr("Action: switch in a direction")
 	case "switchToNextScreen":
-		return tr("Action: switch to next computer")
+		label = tr("Action: switch to next computer")
 	case "switchToPreviousScreen":
-		return tr("Action: switch to previous computer")
+		label = tr("Action: switch to previous computer")
 	case "lockCursorToScreen":
-		return tr("Action: lock cursor to this computer")
+		label = tr("Action: lock cursor to this computer")
 	case "toggleCursor":
-		return tr("Action: toggle cursor lock")
+		label = tr("Action: toggle cursor lock")
 	case "toggleEnabled":
-		return tr("Action: pause/resume all hotkeys")
+		label = tr("Action: pause/resume all hotkeys")
 	case "keystroke":
-		return tr("Action: send full keystroke")
+		label = tr("Action: send full keystroke")
 	case "keydown":
-		return tr("Action: hold key down")
+		label = tr("Action: hold key down")
 	case "keyup":
-		return tr("Action: release key")
+		label = tr("Action: release key")
 	case "mousebutton":
-		return tr("Action: click mouse button")
+		label = tr("Action: click mouse button")
 	case "mousedown":
-		return tr("Action: press mouse button")
+		label = tr("Action: press mouse button")
 	case "mouseup":
-		return tr("Action: release mouse button")
+		label = tr("Action: release mouse button")
 	case "launch":
-		return tr("Action: run a command")
+		label = tr("Action: run a command")
 	case "notify":
-		return tr("Action: show a notification")
+		label = tr("Action: show a notification")
 	case "clipboardClear":
-		return tr("Action: clear local clipboard")
+		label = tr("Action: clear local clipboard")
 	case "restartServer":
-		return tr("Action: restart the server")
+		label = tr("Action: restart the server")
+	default:
+		label = kind
 	}
-	return kind
+	return label + " · " + kind
+}
+
+func hotkeyActionParamHint(kind string) string {
+	switch kind {
+	case "switchToScreen":
+		return tr("Parameter: target computer name, e.g. laptop")
+	case "switchInDirection":
+		return tr("Parameter: left, right, up or down")
+	case "lockCursorToScreen":
+		return tr("Parameter: toggle, on or off (default toggle)")
+	case "keystroke", "keydown", "keyup":
+		return tr("Parameter: key combo, e.g. Control+c or F9")
+	case "mousebutton", "mousedown", "mouseup":
+		return tr("Parameter: left, middle or right")
+	case "launch":
+		return tr("Parameter: command or program, e.g. notepad.exe")
+	case "notify":
+		return tr("Parameter: notification text")
+	}
+	return tr("No parameter needed for this action")
+}
+
+func hotkeyReferenceLines() []string {
+	return []string{
+		tr("Conditions: keystroke(combo), mousebutton(left|middle|right) (alias mousepress), active, screen(name), connected(name), connect(name), modifiers(Control+Alt); combine with and(...), or(...), not(...)."),
+		tr("switchToScreen(name) — switch to a computer"),
+		tr("switchInDirection(left|right|up|down) — switch to a linked neighbor"),
+		tr("switchToNextScreen() / switchToPreviousScreen() — cycle between computers"),
+		tr("lockCursorToScreen(toggle|on|off) / toggleCursor() — lock or unlock cursor to this computer"),
+		tr("toggleEnabled() — pause or resume all hotkeys"),
+		tr("keystroke(combo) / keydown(combo) / keyup(combo) — inject keys"),
+		tr("mousebutton(button) / mousedown(button) / mouseup(button) — inject mouse buttons"),
+		tr("launch(command) — run a command locally"),
+		tr("notify(text) — show a notification"),
+		tr("clipboardClear() — clear local clipboard"),
+		tr("restartServer() — restart the server and reload server.yaml"),
+	}
 }
 
 func hotkeyActionKindList() []string {
