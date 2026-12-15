@@ -107,6 +107,10 @@ type Server struct {
 	posMu sync.Mutex
 	// releaseRule is the rule whose release actions are pending.
 	releaseRule *hotkey.Rule
+	// clipboardMu guards lastClipboard, the local clipboard contents last
+	// applied or broadcast, so self-triggered change events are ignored.
+	clipboardMu sync.Mutex
+	lastClipboard [protocol.ClipboardEnd][]byte
 }
 
 // New creates a server.
@@ -310,6 +314,15 @@ func (c *Client) sendChunked(id uint8, seq uint32, data []byte) error {
 	return protocol.SendChunkedClipboard(func(p []byte) error { return protocol.WritePacket(c.Conn, p) }, id, seq, data)
 }
 
+// sendClipboard announces a clipboard grab and sends its data atomically with
+// respect to other writers on the connection.
+func (c *Client) sendClipboard(id uint8, seq uint32, data []byte) error {
+	c.mu.Lock(); defer c.mu.Unlock()
+	if c.closed { return io.ErrClosedPipe }
+	if err := protocol.WritePacket(c.Conn, protocol.ClipboardGrab(id, seq)); err != nil { return err }
+	return protocol.SendChunkedClipboard(func(p []byte) error { return protocol.WritePacket(c.Conn, p) }, id, seq, data)
+}
+
 func (s *Server) sendOptions(c *Client) {
 	opts := []uint32{
 		protocol.OptionClipboardSharing, boolValue(s.opts.ClipboardEnabled),
@@ -365,6 +378,7 @@ func (c *Client) readLoop(s *Server) {
 				if err == nil {
 					id := c.clipboardAssembler.ID
 					c.clipboardMu.Lock(); c.clipboard[id] = *clip; c.clipboardMu.Unlock()
+					s.applyRemoteClipboard(id, clip)
 					s.broadcastClipboard(c, id, clip)
 				}
 				c.clipboardAssembler.Reset()
@@ -398,7 +412,26 @@ func (s *Server) broadcastClipboard(from *Client, id uint8, clip *protocol.Clipb
 	targets := make([]*Client, 0, len(s.clients))
 	for _, c := range s.clients { if c != from && c.Version >= 6 { targets = append(targets, c) } }
 	s.clientsMu.Unlock()
-	for _, c := range targets { _ = c.sendChunked(id, c.sequence(), data) }
+	for _, c := range targets { _ = c.sendClipboard(id, c.sequence(), data) }
+}
+
+// applyRemoteClipboard installs clipboard data received from a client on the
+// primary computer's local clipboard. The data is recorded as the last local
+// clipboard so the backend's self-triggered change event is ignored instead of
+// echoing the data back to the clients.
+func (s *Server) applyRemoteClipboard(id uint8, clip *protocol.Clipboard) {
+	if s.primary != nil {
+		s.primary.clipboardMu.Lock(); s.primary.clipboard[id] = *clip; s.primary.clipboardMu.Unlock()
+	}
+	s.clipboardMu.Lock()
+	for f := uint32(0); f < protocol.TotalFormats; f++ {
+		if clip.Has(f) && f < uint32(len(s.lastClipboard)) { s.lastClipboard[f] = append([]byte(nil), clip.Get(f)...) }
+	}
+	s.clipboardMu.Unlock()
+	s.log.Info("remote clipboard applied", "id", id, "bytes", len(clip.Get(0)))
+	for f := uint32(0); f < protocol.TotalFormats; f++ {
+		if clip.Has(f) { _ = s.opts.Input.SetClipboard(f, clip.Get(f)) }
+	}
 }
 
 func (s *Server) clipboardLoop(ch <-chan uint32) {
@@ -409,6 +442,14 @@ func (s *Server) clipboardLoop(ch <-chan uint32) {
 			if !s.opts.ClipboardEnabled || id >= protocol.ClipboardEnd { continue }
 			data, err := s.opts.Input.Clipboard(id)
 			if err != nil || len(data) == 0 { continue }
+			// Ignore notifications caused by installing remote clipboard data
+			// locally; otherwise the two ends would echo forever.
+			s.clipboardMu.Lock()
+			same := string(data) == string(s.lastClipboard[id])
+			if !same { s.lastClipboard[id] = append([]byte(nil), data...) }
+			s.clipboardMu.Unlock()
+			if same { continue }
+			s.log.Info("local clipboard changed", "id", id, "bytes", len(data))
 			clip := &protocol.Clipboard{}; clip.Set(id, data)
 			if s.primary != nil {
 				s.primary.clipboardMu.Lock(); s.primary.clipboard[id] = *clip; s.primary.clipboardMu.Unlock()
@@ -418,7 +459,7 @@ func (s *Server) clipboardLoop(ch <-chan uint32) {
 			targets := make([]*Client, 0, len(s.clients))
 			for _, c := range s.clients { if c.Version >= 6 { targets = append(targets, c) } }
 			s.clientsMu.Unlock()
-			for _, c := range targets { _ = c.sendChunked(uint8(id), c.sequence(), payload) }
+			for _, c := range targets { _ = c.sendClipboard(uint8(id), c.sequence(), payload) }
 		}
 	}
 }

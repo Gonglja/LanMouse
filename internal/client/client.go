@@ -163,6 +163,13 @@ func (c *Client) writeChunked(conn net.Conn, id uint8, seq uint32, data []byte) 
 	return protocol.SendChunkedClipboard(func(p []byte) error { return protocol.WritePacket(conn, p) }, id, seq, data)
 }
 
+// writeClipboard announces a clipboard grab and writes its data atomically.
+func (c *Client) writeClipboard(conn net.Conn, id uint8, seq uint32, data []byte) error {
+	c.writeMu.Lock(); defer c.writeMu.Unlock()
+	if err := protocol.WritePacket(conn, protocol.ClipboardGrab(id, seq)); err != nil { return err }
+	return protocol.SendChunkedClipboard(func(p []byte) error { return protocol.WritePacket(conn, p) }, id, seq, data)
+}
+
 func (c *Client) sequenceValue() uint32 { c.mu.Lock(); defer c.mu.Unlock(); return c.sequence }
 
 func (c *Client) clipboardAllowed() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.clipboardEnabled }
@@ -188,8 +195,8 @@ func (c *Client) watchClipboard(conn net.Conn, done <-chan struct{}) {
 			seq := c.sequence
 			c.mu.Unlock()
 			if same { continue }
-			if err := c.write(conn, protocol.ClipboardGrab(cid, seq)); err != nil { return }
-			if err := c.writeChunked(conn, cid, seq, payload); err != nil { return }
+			c.log.Info("sending clipboard", "id", cid, "bytes", len(data))
+			if err := c.writeClipboard(conn, cid, seq, payload); err != nil { return }
 		}
 	}
 }
@@ -217,7 +224,10 @@ func (c *Client) handle(conn net.Conn, p []byte) error {
 		c.mu.Lock(); c.active = false; c.mu.Unlock()
 		c.setLocalSuppressed(false)
 		if err := c.opts.Input.Leave(); err != nil { return err }
-		return c.flushClipboard(conn)
+		// Clipboard changes are pushed as they happen by watchClipboard.
+		// Re-sending cached inbound data here would overwrite a newer copy on
+		// the server with stale content.
+		return nil
 	case "DKDL", "DKDN":
 		return c.handleKey(conn, p, false)
 	case "DKRP":
@@ -325,20 +335,20 @@ func (c *Client) receiveClipboard(p []byte) error {
 	id := c.clipboardAssembler.ID
 	clip, err := protocol.UnmarshalClipboard(c.clipboardAssembler.Data.Bytes(), 0)
 	if err != nil { return err }
+	// Remember the installed data as if we had sent it ourselves so the local
+	// clipboard poller does not echo the received data back to the server.
+	c.mu.Lock()
 	c.clipboard[id] = *clip
+	for f := uint32(0); f < protocol.TotalFormats; f++ {
+		if clip.Has(f) && f < protocol.ClipboardEnd {
+			single := &protocol.Clipboard{}; single.Set(f, clip.Get(f))
+			c.lastClipboard[f] = single.Marshal()
+		}
+	}
+	c.mu.Unlock()
+	c.log.Info("remote clipboard applied", "id", id, "bytes", len(clip.Get(0)))
 	for f := uint32(0); f < protocol.TotalFormats; f++ { if clip.Has(f) { _ = c.opts.Input.SetClipboard(f, clip.Get(f)) } }
 	c.clipboardAssembler.Reset()
-	return nil
-}
-
-func (c *Client) flushClipboard(conn net.Conn) error {
-	if !c.clipboardAllowed() || c.Version() < 6 { return nil }
-	seq := c.sequenceValue()
-	for id := uint8(0); id < protocol.ClipboardEnd; id++ {
-		data := c.clipboard[id].Marshal()
-		if len(data) == 0 { continue }
-		if err := c.writeChunked(conn, id, seq, data); err != nil { return err }
-	}
 	return nil
 }
 
