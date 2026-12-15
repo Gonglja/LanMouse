@@ -197,3 +197,27 @@ func TestApplyOptionsFileClipboard(t *testing.T) {
 		t.Fatalf("server file limit should reset, got %d", c.serverFileLimit)
 	}
 }
+
+func TestOnErrorCalledOnConnectFailure(t *testing.T) {
+	errCh := make(chan error, 1)
+	c := New(Options{
+		Name: "client", ServerHosts: []string{"127.0.0.1"}, Port: 1,
+		ReconnectMin: time.Hour, ReconnectMax: time.Hour,
+		OnError: func(err error) {
+			select {
+			case errCh <- err:
+			default:
+			}
+		},
+	})
+	go c.Run()
+	defer c.Stop()
+	select {
+	case err := <-errCh:
+		if err == nil {
+			t.Fatal("expected non-nil error")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("OnError was not called")
+	}
+}

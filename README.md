@@ -11,21 +11,22 @@ Lan Mouse 依据公开的协议报文格式和互操作测试实现该协议，�
 
 - 通信协议 **1.0 到 1.8**：分包帧格式、hello 协商、输入消息、各版本专用的
   按键/滚轮格式、剪贴板分块、保活、查询/信息协商以及错误回复。
-- 主控/服务端模式：TCP 监听、按配置名称或别名准入客户端、屏幕边缘路由、
-  键鼠/滚轮转发、剪贴板所有权与广播、多客户端跟踪、协议选项负载。
-- 从属/客户端模式：自动连接与重试、多主机故障切换、TLS 对端认证、输入合成、
-  相对/绝对鼠标移动、滚轮缩放/反转、剪贴板收发、服务端布局同步。
 - 大容量剪贴板支持：文本/HTML/位图默认上限 **100 MB**（强制生效），
   以及 lan-mouse 对端之间的流式剪贴板文件粘贴（在一台电脑复制文件、在另一台
   粘贴），上限可配置（默认 100 MB，最大 16 GB），基于磁盘、内存占用恒定。
 - 可选的 QUIC（UDP）传输，与 TCP 共用同一端口，由 `core/quic` 控制
   （默认 `true`），支持 TLS 1.3 对端指纹校验，客户端自动 QUIC→TCP 回退。
+- 主控/服务端模式：TCP 监听、按配置名称或别名准入客户端、屏幕边缘路由、
+  键鼠/滚轮转发、剪贴板所有权与广播、多客户端跟踪、协议选项负载。
+- 从属/客户端模式：自动连接与重试、多主机故障切换、TLS 对端认证、输入合成、
+  相对/绝对鼠标移动、滚轮缩放/反转、剪贴板收发、服务端布局同步。
 - YAML 设置（`settings.yaml`）：便携模式解析、状态文件（`state.yaml`）、
   电脑命名、TLS 自签名身份生成、SHA-256 指纹与指纹数据库。
 - YAML 服务端配置（`server.yaml`）：区间式链接、别名、快捷键、合法性校验、
   重叠拒绝以及格式化输出。
 - 按角色分离的桌面界面：入口页询问本机作为服务端还是客户端，每种角色只显示
-  自己相关的页面和设置。- 面向 core 与 daemon 的换行分隔本地 IPC，包括命令处理、日志级别/配置更新
+  自己相关的页面和设置。
+- 面向 core 与 daemon 的换行分隔本地 IPC，包括命令处理、日志级别/配置更新
   以及进程监督控制。
 - 命令行工具：`lan-mouse-core`、`lan-mouse-daemon`、`lan-mouse-gui`、`lan-mouse`。
 - 原生 MyGO 桌面管理界面：托盘集成、全局快捷键、启停控制、电脑/布局管理、
@@ -94,11 +95,31 @@ Windows PowerShell 也可用 `build.ps1`（支持 `-GOOS` / `-GOARCH`）：
 与当前生效的设置文件放在同一目录，除非启用了外部配置。
 协议默认端口为 **24800**。
 
+## Android 客户端
+
+`android/` 是 Android 副屏客户端（secondary，minSdk 26）。它通过
+`gomobile bind` 复用 Go 客户端协议核心，由无障碍服务注入触摸/文本。
+
+构建（需要 Android SDK、NDK、JDK 17）：
+
+```bash
+export ANDROID_HOME="$LOCALAPPDATA/Android/Sdk"
+export PATH="$PATH:$(go env GOPATH)/bin"
+make android
+```
+
+APK 输出：`android/app/build/outputs/apk/debug/app-debug.apk`。
+
+使用步骤：安装 APK → 开启无障碍服务 → 填写 PC 地址/端口/设备名 → 连接
+→ 在 PC 端确认 Android 指纹。已知限制：PC 中文输入法产出的非 ASCII 文本
+无法通过按键注入，请在 Android 上使用剪贴板同步后粘贴。
+
 ## 平台支持
 
 协议、服务端/客户端核心、配置、IPC、TLS 与界面均为跨平台实现。
 
-- **Windows：** 原生 Win32 键鼠注入、底层输入钩子、大容量 Unicode 剪贴板与 `CF_HDROP` 文件剪贴板、DPI 无关的绝对光标定位。
+- **Windows：** 原生 Win32 键鼠注入、底层输入钩子、大容量 Unicode 剪贴板
+  与 `CF_HDROP` 文件剪贴板、DPI 无关的绝对光标定位。
 - **Linux (X11)：** 通过 xdotool 进行输入合成，通过 xclip 集成剪贴板。
 - **Linux (Wayland)：** 支持 wl-paste/wl-copy 剪贴板。
 - **macOS：** 原生光标移动与 pbcopy/pbpaste 剪贴板支持。
