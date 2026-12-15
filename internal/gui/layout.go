@@ -1,0 +1,428 @@
+package gui
+
+import (
+	"fmt"
+	"math"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
+	"github.com/lan-mouse/lan-mouse/internal/layout"
+	dc "github.com/lan-mouse/lan-mouse/serverconfig"
+)
+
+const (
+	layoutMaxW     = 860
+	layoutMaxH     = 300
+	layoutPad      = 20
+	layoutSnapDIP  = 8
+	layoutCanvasHz = layoutMaxH + 2*layoutPad
+)
+
+func cloneMonitors(mons []layout.Monitor) []layout.Monitor {
+	out := make([]layout.Monitor, len(mons))
+	copy(out, mons)
+	return out
+}
+
+// syncMachinesFromDisk reloads settings written by the core (for example the
+// automatic client registration) into the GUI signals.
+func (a *App) syncMachinesFromDisk() {
+	if a.manager == nil || a.manager.File == "" {
+		return
+	}
+	if err := a.manager.Values.Load(a.manager.File); err != nil {
+		a.log.Warn("could not reload settings after client change", "error", err)
+		return
+	}
+	a.loadSignals()
+	a.rebuildComputers()
+	a.reloadServerConfig()
+	a.notice.Set(tr("Updated layout with newly connected clients."))
+}
+
+func (a *App) setMonitors(mons []layout.Monitor) {
+	a.monitors.Set(cloneMonitors(mons))
+	a.rebuildComputers()
+}
+
+// coreLocalShape returns the local display size when the core is running.
+func (a *App) coreLocalShape() (int, int, bool) {
+	a.mu.Lock()
+	core := a.core
+	a.mu.Unlock()
+	if core != nil && core.Input != nil {
+		r := core.Input.Shape()
+		if r.Dx() > 0 && r.Dy() > 0 {
+			return r.Dx(), r.Dy(), true
+		}
+	}
+	return 0, 0, false
+}
+
+func (a *App) refreshMonitorResolutions() {
+	mons := cloneMonitors(a.monitors.Peek())
+	if w, h, ok := a.coreLocalShape(); ok {
+		local := a.computerName.Peek()
+		for i := range mons {
+			if strings.EqualFold(mons[i].Name, local) {
+				mons[i].W, mons[i].H = w, h
+			}
+		}
+		a.setMonitors(mons)
+		a.notice.Set(tr("Monitor resolutions refreshed."))
+		return
+	}
+	a.notice.Set(tr("Start the server to detect the local resolution."))
+}
+
+func (a *App) autoArrangeLayout() {
+	mons := layout.AutoArrange(cloneMonitors(a.monitors.Peek()))
+	a.setMonitors(mons)
+	a.notice.Set(tr("Monitors arranged in a row."))
+}
+
+func (a *App) removeMonitorFromLayout(name string) {
+	mons := cloneMonitors(a.monitors.Peek())
+	out := make([]layout.Monitor, 0, len(mons))
+	for _, m := range mons {
+		if !strings.EqualFold(m.Name, name) {
+			out = append(out, m)
+		}
+	}
+	a.setMonitors(out)
+	a.notice.Set(fmt.Sprintf(tr("Removed %s from the layout."), name))
+}
+
+func (a *App) placeUnplacedComputer(name string) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return
+	}
+	mons := cloneMonitors(a.monitors.Peek())
+	for _, m := range mons {
+		if strings.EqualFold(m.Name, name) {
+			a.notice.Set(fmt.Sprintf(tr("%s is already on the layout."), name))
+			return
+		}
+	}
+	w, h := 1920, 1080
+	if strings.EqualFold(name, a.computerName.Peek()) {
+		if lw, lh, ok := a.coreLocalShape(); ok {
+			w, h = lw, lh
+		}
+	}
+	x, y := 0, 0
+	if len(mons) > 0 {
+		rightIdx := 0
+		for i := 1; i < len(mons); i++ {
+			if mons[i].X+mons[i].W > mons[rightIdx].X+mons[rightIdx].W {
+				rightIdx = i
+			}
+		}
+		r := mons[rightIdx]
+		x, y = r.X+r.W, r.Y
+	}
+	mons = append(mons, layout.Monitor{Name: name, X: x, Y: y, W: w, H: h})
+	a.setMonitors(mons)
+	a.notice.Set(fmt.Sprintf(tr("Placed %s on the layout."), name))
+}
+
+func (a *App) commitMonitorMove(name string, nx, ny int) {
+	mons := cloneMonitors(a.monitors.Peek())
+	idx := -1
+	for i := range mons {
+		if strings.EqualFold(mons[i].Name, name) {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return
+	}
+	m := mons[idx]
+	m.X, m.Y = nx, ny
+	others := make([]layout.Monitor, 0, len(mons)-1)
+	for i, o := range mons {
+		if i != idx {
+			others = append(others, o)
+		}
+	}
+	threshold := 1
+	if a.canvasScale > 0 {
+		threshold = int(math.Ceil(float64(layoutSnapDIP) / float64(a.canvasScale)))
+	}
+	if threshold < 1 {
+		threshold = 1
+	}
+	m.X, m.Y = layout.SnapMonitor(m, others, threshold)
+	mons[idx] = m
+	a.setMonitors(mons)
+}
+
+func (a *App) dropComputerOnCanvas(name string, at ui.Point) {
+	lx, ly, ok := a.canvasEl.WindowToLocal(at.X, at.Y)
+	if !ok {
+		return
+	}
+	mons := cloneMonitors(a.monitors.Peek())
+	for _, m := range mons {
+		if strings.EqualFold(m.Name, name) {
+			a.notice.Set(fmt.Sprintf(tr("%s is already on the layout."), name))
+			return
+		}
+	}
+	if len(mons) > 0 {
+		minX, minY, _, _ := monitorBounds(mons)
+		vx := minX + int(math.Round(float64(lx-float32(layoutPad))/float64(a.canvasScale)))
+		vy := minY + int(math.Round(float64(ly-float32(layoutPad))/float64(a.canvasScale)))
+		w, h := 1920, 1080
+		if strings.EqualFold(name, a.computerName.Peek()) {
+			if lw, lh, ok := a.coreLocalShape(); ok {
+				w, h = lw, lh
+			}
+		}
+		m := layout.Monitor{Name: name, X: vx - w/2, Y: vy - h/2, W: w, H: h}
+		m.X, m.Y = layout.SnapMonitor(m, mons, int(math.Ceil(float64(layoutSnapDIP)/float64(a.canvasScale))))
+		mons = append(mons, m)
+		a.setMonitors(mons)
+		a.notice.Set(fmt.Sprintf(tr("Placed %s on the layout."), name))
+		return
+	}
+	a.placeUnplacedComputer(name)
+}
+
+func monitorBounds(mons []layout.Monitor) (minX, minY, maxX, maxY int) {
+	if len(mons) == 0 {
+		return 0, 0, 1, 1
+	}
+	minX, minY = mons[0].X, mons[0].Y
+	maxX, maxY = mons[0].X+mons[0].W, mons[0].Y+mons[0].H
+	for _, m := range mons[1:] {
+		if m.X < minX {
+			minX = m.X
+		}
+		if m.Y < minY {
+			minY = m.Y
+		}
+		if m.X+m.W > maxX {
+			maxX = m.X + m.W
+		}
+		if m.Y+m.H > maxY {
+			maxY = m.Y + m.H
+		}
+	}
+	return minX, minY, maxX, maxY
+}
+
+func (a *App) applyLayoutToConfig() {
+	mons := cloneMonitors(a.monitors.Peek())
+	if len(mons) == 0 {
+		a.notice.Set(tr("No monitors are placed on the layout."))
+		return
+	}
+	if w, h, ok := a.coreLocalShape(); ok {
+		local := a.computerName.Peek()
+		for i := range mons {
+			if strings.EqualFold(mons[i].Name, local) {
+				mons[i].W, mons[i].H = w, h
+			}
+		}
+	}
+	v := a.manager.Values
+	v.SaveMonitors(mons)
+	for _, m := range mons {
+		if m.Name != "" {
+			v.Set("computer_"+m.Name+"/name", m.Name)
+		}
+	}
+	if err := a.manager.Save(); err != nil {
+		a.notice.Set(err.Error())
+		return
+	}
+	a.monitors.Set(cloneMonitors(mons))
+
+	var cur *dc.Config
+	var err error
+	if text := strings.TrimSpace(a.serverConfig.Peek()); text != "" {
+		cur, err = dc.Parse(strings.NewReader(text))
+	}
+	if cur == nil || err != nil {
+		cur = dc.New()
+		for _, line := range a.hotkeyLines.Peek() {
+			if h, e := parseHotkeyRule(line); e == nil {
+				cur.Hotkeys = append(cur.Hotkeys, h)
+			}
+		}
+	}
+	gen := dc.New()
+	for _, m := range mons {
+		if m.Name != "" && !gen.IsComputer(m.Name) {
+			_ = gen.AddComputer(m.Name)
+		}
+	}
+	gen.Links = layout.MonitorsToLinks(mons)
+	cur.Computers = gen.Computers
+	cur.Links = gen.Links
+	text := cur.Format()
+	a.serverConfig.Set(text)
+	if err := a.writeServerConfig(text); err != nil {
+		a.notice.Set(err.Error())
+		return
+	}
+	a.syncHotkeySignalFromText(text)
+
+	applied := false
+	if parsed, err := dc.Parse(strings.NewReader(text)); err == nil {
+		a.mu.Lock()
+		core := a.core
+		a.mu.Unlock()
+		if core != nil && core.Server != nil {
+			core.Server.UpdateConfig(parsed)
+			applied = true
+		}
+	}
+	a.rebuildComputers()
+	if applied {
+		a.notice.Set(tr("Layout applied and active on the running server."))
+	} else {
+		a.notice.Set(tr("Screen layout written to the server configuration."))
+	}
+}
+
+func (a *App) resetGridSignals() {}
+
+// monitorCanvas renders the free-form monitor arrangement canvas.
+func (a *App) monitorCanvas() {
+	mons := a.monitors.Get()
+	if len(mons) == 0 {
+		ui.Text(tr("No monitors placed yet. Add one from the unplaced computers below.")).Style(mutedStyle)
+		return
+	}
+	minX, minY, maxX, maxY := monitorBounds(mons)
+	bw, bh := maxX-minX, maxY-minY
+	if bw < 1 {
+		bw = 1
+	}
+	if bh < 1 {
+		bh = 1
+	}
+	scale := float32(layoutMaxW) / float32(bw)
+	if sy := float32(layoutMaxH) / float32(bh); sy < scale {
+		scale = sy
+	}
+	if scale > 1 {
+		scale = 1
+	}
+	if scale < 0.02 {
+		scale = 0.02
+	}
+	a.canvasMinX, a.canvasMinY, a.canvasScale = minX, minY, scale
+
+	canvas := ui.Box().
+		Style(
+			s.Width(s.Fill),
+			s.Height(float32(layoutCanvasHz)),
+			s.Radius(8),
+			s.Background(s.Palette.Background),
+			s.BorderWidth(1),
+			s.BorderColor(s.Palette.Border),
+		).
+		OnDrop(func(name string, at ui.Point) { a.dropComputerOnCanvas(name, at) })
+	a.canvasEl = canvas
+	canvas.Children(func() {
+		for _, mon := range mons {
+			mon := mon
+			left := float32(layoutPad) + float32(mon.X-minX)*scale
+			top := float32(layoutPad) + float32(mon.Y-minY)*scale
+			w := float32(mon.W) * scale
+			h := float32(mon.H) * scale
+			if w < 54 {
+				w = 54
+			}
+			if h < 40 {
+				h = 40
+			}
+			isLocal := strings.EqualFold(mon.Name, a.computerName.Peek())
+			offset := ui.NewSignal(ui.Point{})
+			box := ui.Column().
+				Style(
+					s.Position(s.Absolute),
+					s.Left(left), s.Top(top), s.Width(w), s.Height(h),
+					s.Padding(6), s.Gap(1), s.Radius(8),
+					s.Background(s.Palette.Surface),
+					s.BorderWidth(1),
+					s.BorderColor(s.Palette.Border),
+					s.Cursor(s.CursorGrab),
+				).
+				Children(func() {
+					ui.Text(mon.Name).Style(s.Of(s.FontSize(11), s.FontWeight(s.Bold), s.SingleLine(true)))
+					ui.Textf("%d×%d", mon.W, mon.H).Style(smallStyle)
+					if isLocal {
+						ui.Text(tr("SERVER")).Style(s.Of(s.FontSize(9), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Accent)))
+					}
+				})
+			box.Draggable(offset, ui.DraggableOptions{
+				OnSettle: func(at ui.Point) {
+					dx := int(math.Round(float64(at.X) / float64(scale)))
+					dy := int(math.Round(float64(at.Y) / float64(scale)))
+					a.commitMonitorMove(mon.Name, mon.X+dx, mon.Y+dy)
+				},
+			})
+		}
+	})
+}
+
+// monitorList renders the numeric arrangement of placed monitors.
+func (a *App) monitorList() {
+	mons := a.monitors.Get()
+	if len(mons) == 0 {
+		return
+	}
+	ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(6))).Children(func() {
+		for _, mon := range mons {
+			mon := mon
+			ui.Row().Style(s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Padding(8, 10), s.Radius(8), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border))).Children(func() {
+				ui.Text(mon.Name).Style(s.FontWeight(s.Bold))
+				ui.Textf("%d×%d @ (%d, %d)", mon.W, mon.H, mon.X, mon.Y).Style(smallStyle).Style(s.Grow(1))
+				ui.Button(tr("Remove from layout")).OnClick(func() { a.removeMonitorFromLayout(mon.Name) })
+			})
+		}
+	})
+}
+
+// unplacedComputers renders computers that have no monitor entry yet.
+func (a *App) unplacedComputers() {
+	placed := map[string]bool{}
+	for _, mon := range a.monitors.Get() {
+		placed[strings.ToLower(mon.Name)] = true
+	}
+	var unplaced []string
+	for _, name := range a.computers.Get() {
+		if !placed[strings.ToLower(name)] {
+			unplaced = append(unplaced, name)
+		}
+	}
+	ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Padding(12), s.Radius(8), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border))).Children(func() {
+		ui.Row().Style(s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8))).Children(func() {
+			ui.Text(tr("Unplaced computers")).Style(sectionStyle)
+			ui.Text(tr("Drag a card onto the canvas above, or click Place.")).Style(smallStyle)
+		})
+		if len(unplaced) == 0 {
+			ui.Text(tr("All computers are placed on the layout.")).Style(mutedStyle)
+			return
+		}
+		ui.Row().Style(s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(8), s.Wrap(true))).Children(func() {
+			for _, name := range unplaced {
+				name := name
+				ui.Row().
+					Style(s.Of(s.Padding(6, 10), s.Radius(8), s.Align(s.Center), s.Gap(6), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Cursor(s.CursorGrab))).
+					Drag(name).
+					Children(func() {
+						ui.Text(name).Style(s.FontWeight(s.Bold))
+						ui.Button(tr("Place")).OnClick(func() { a.placeUnplacedComputer(name) })
+					})
+			}
+		})
+	})
+}

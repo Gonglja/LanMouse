@@ -4,6 +4,7 @@ package gui
 import (
 	"encoding/hex"
 	"fmt"
+	"image"
 	"os"
 	"path/filepath"
 	"sort"
@@ -17,6 +18,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/lan-mouse/lan-mouse/app"
 	"github.com/lan-mouse/lan-mouse/internal/config"
+	"github.com/lan-mouse/lan-mouse/internal/layout"
 	"github.com/lan-mouse/lan-mouse/internal/logging"
 	"github.com/lan-mouse/lan-mouse/internal/protocol"
 	"github.com/lan-mouse/lan-mouse/internal/secure"
@@ -132,6 +134,12 @@ type App struct {
 	gridRows         *ui.Signal[int]
 	gridCellCount    *ui.Signal[int]
 	gridCells        []*gridCell
+	monitors         *ui.Signal[[]layout.Monitor]
+	lastClients      string
+	canvasEl         ui.Element
+	canvasMinX       int
+	canvasMinY       int
+	canvasScale      float32
 }
 
 // New opens the settings and builds the native UI state.
@@ -242,6 +250,7 @@ func (a *App) initSignals() {
 	for i := range a.gridCells {
 		a.gridCells[i] = &gridCell{Computer: ui.NewSignal(""), Over: ui.NewSignal(false)}
 	}
+	a.monitors = ui.NewSignalFunc([]layout.Monitor(nil), nil)
 }
 
 // setRole switches the active role tab, stopping any running core first.
@@ -349,6 +358,8 @@ func (a *App) loadSignals() {
 		}
 		a.gridCells[i].Computer.Set(name)
 	}
+	mons := v.EnsureMonitors(v.GetDefaulted(config.KeyCoreComputerName), image.Rectangle{})
+	a.monitors.Set(cloneMonitors(mons))
 }
 
 func (a *App) rebuildComputers() {
@@ -364,6 +375,13 @@ func (a *App) rebuildComputers() {
 	for i := 0; i < a.gridCellCount.Peek() && i < len(a.gridCells); i++ {
 		if n := strings.TrimSpace(a.gridCells[i].Computer.Peek()); n != "" {
 			set[n] = true
+		}
+	}
+	if a.monitors != nil {
+		for _, m := range a.monitors.Peek() {
+			if n := strings.TrimSpace(m.Name); n != "" {
+				set[n] = true
+			}
 		}
 	}
 	names := make([]string, 0, len(set))
@@ -1012,6 +1030,16 @@ func (a *App) removeComputer(name string) {
 			a.gridCells[i].Computer.Set("")
 		}
 	}
+	if a.monitors != nil {
+		mons := a.monitors.Peek()
+		out := make([]layout.Monitor, 0, len(mons))
+		for _, m := range mons {
+			if !strings.EqualFold(m.Name, name) {
+				out = append(out, m)
+			}
+		}
+		a.monitors.Set(out)
+	}
 	_ = a.manager.Save()
 	a.rebuildComputers()
 	a.notice.Set(fmt.Sprintf(tr("Removed computer %s."), name))
@@ -1271,7 +1299,15 @@ func (a *App) pushSnapshot() {
 	a.snapMu.Lock()
 	s := a.snap
 	a.snapMu.Unlock()
-	w.Update(func() { a.applySnapshot(s) })
+	w.Update(func() {
+		a.applySnapshot(s)
+		if s.running && s.clients != a.lastClients {
+			a.lastClients = s.clients
+			if a.isServer() {
+				a.syncMachinesFromDisk()
+			}
+		}
+	})
 }
 
 func (a *App) pollLoop() {

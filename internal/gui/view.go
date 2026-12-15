@@ -1,7 +1,6 @@
 package gui
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -372,144 +371,20 @@ func (a *App) computersView() {
 }
 
 func (a *App) layoutView() {
-	card(tr("Screen grid"), func() {
-		ui.Text(tr("Drag a computer card into a grid cell to place it. Drag between cells to move or swap, or drop it on Unplaced computers to remove it. Adjacent occupied cells become left/right/up/down links.")).Style(mutedStyle)
-		ui.Form(func() {
-			ui.Field(tr("Columns"), func() { ui.TextInput(a.gridWidth).Label(tr("Grid columns")).Style(s.Width(110)) })
-			ui.Field(tr("Rows"), func() { ui.TextInput(a.gridHeight).Label(tr("Grid rows")).Style(s.Width(110)) })
-		})
+	card(tr("Monitor arrangement"), func() {
+		ui.Text(tr("Drag monitors freely to match their physical arrangement. Screens snap to nearby edges; touching edges with overlap create switch links. Resolutions scale proportionally and update automatically.")).Style(mutedStyle)
 		ui.Row().Style(rowStyle).Children(func() {
-			ui.Button(tr("Apply grid size")).OnClick(a.rebuildGridSignals)
-			ui.Button(tr("Place local computer")).OnClick(func() {
-				for i := 0; i < a.gridCellCount.Peek() && i < len(a.gridCells); i++ {
-					if a.gridCells[i].Computer.Peek() == a.computerName.Peek() {
-						a.notice.Set(tr("Local computer is already placed."))
-						return
-					}
-				}
-				for i := 0; i < a.gridCellCount.Peek() && i < len(a.gridCells); i++ {
-					if a.gridCells[i].Computer.Peek() == "" {
-						a.gridCells[i].Computer.Set(a.computerName.Peek())
-						a.notice.Set(fmt.Sprintf(tr("Placed %s in cell %d."), a.computerName.Peek(), i+1))
-						return
-					}
-				}
-				a.notice.Set(tr("No empty cell left; remove a computer from a cell first."))
-			})
-			ui.PrimaryButton(tr("Apply layout to server config")).OnClick(a.applyGridToConfig)
+			ui.Button(tr("Auto arrange")).OnClick(a.autoArrangeLayout)
+			ui.Button(tr("Refresh resolutions")).OnClick(a.refreshMonitorResolutions)
+			ui.PrimaryButton(tr("Apply layout")).OnClick(a.applyLayoutToConfig)
 		})
 		ui.Divider()
-		ui.Dynamic(func() {
-			cols, rows, n := a.gridCols.Get(), a.gridRows.Get(), a.gridCellCount.Get()
-			if cols < 1 {
-				cols = 1
-			}
-			if rows < 1 {
-				rows = 1
-			}
-			ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(8))).Children(func() {
-				for r := 0; r < rows; r++ {
-					ui.Row().Style(s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(8))).Children(func() {
-						for c := 0; c < cols; c++ {
-							i := r*cols + c
-							if i >= n || i >= len(a.gridCells) {
-								break
-							}
-							cell := a.gridCells[i]
-							ui.Column().
-								Style(gridCellStyle).
-								Style(s.MinHeight(96), s.Background(func() s.Color {
-									if cell.Over.Get() {
-										return s.Palette.Surface
-									}
-									return s.Palette.Background
-								})).
-								Style(s.BorderColor(func() s.Color {
-									if cell.Over.Get() {
-										return s.Palette.Accent
-									}
-									return s.Palette.Border
-								})).
-								OnDragOver(func(_ string, over bool) { cell.Over.Set(over) }).
-								OnDrop(func(name string, _ ui.Point) {
-									cell.Over.Set(false)
-									a.placeComputerInCell(i, name)
-								}).
-								Children(func() {
-									ui.Textf(tr("Cell %d"), i+1).Style(smallStyle)
-									ui.Show(func() bool { return cell.Computer.Get() == "" }, func() {
-										ui.Box().Style(s.Of(s.Width(s.Fill), s.Grow(1), s.Align(s.Center), s.Justify(s.Center))).Children(func() {
-											ui.Text(tr("Drop computer here")).Style(smallStyle)
-										})
-									}, func() {
-										name := cell.Computer.Get()
-										ui.Column().Style(dragCardStyle).Drag(name).Children(func() {
-											ui.Text(name).Style(s.Of(s.FontWeight(s.Bold), s.SingleLine(true)))
-											ui.Text(func() string {
-												if strings.EqualFold(name, a.computerName.Get()) {
-													return tr("Server")
-												}
-												return tr("Client")
-											}).Style(smallStyle)
-										})
-									})
-								})
-						}
-					})
-				}
-			})
-		})
-		ui.Dynamic(func() {
-			placed := make(map[string]bool)
-			limit := a.gridCellCount.Get()
-			for i := 0; i < limit && i < len(a.gridCells); i++ {
-				name := strings.TrimSpace(a.gridCells[i].Computer.Get())
-				if name != "" {
-					placed[strings.ToLower(name)] = true
-				}
-			}
-			var unplaced []string
-			for _, name := range a.computers.Get() {
-				if !placed[strings.ToLower(name)] {
-					unplaced = append(unplaced, name)
-				}
-			}
-			over := a.unplacedOver.Get()
-			borderColor := s.Palette.Border
-			background := s.Palette.Background
-			if over {
-				borderColor = s.Palette.Accent
-				background = s.Palette.Surface
-			}
-			ui.Column().
-				Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Padding(12), s.Radius(8), s.Background(background), s.BorderWidth(1), s.BorderColor(borderColor))).
-				OnDragOver(func(_ string, isOver bool) { a.unplacedOver.Set(isOver) }).
-				OnDrop(func(name string, _ ui.Point) {
-					a.unplacedOver.Set(false)
-					a.unplaceComputer(name)
-				}).
-				Children(func() {
-					ui.Row().Style(s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8))).Children(func() {
-						ui.Text(tr("Unplaced computers")).Style(sectionStyle)
-						ui.Text(tr("Drop a computer here to remove it from the grid.")).Style(smallStyle)
-					})
-					if len(unplaced) == 0 {
-						ui.Text(tr("All computers are placed on the grid.")).Style(mutedStyle)
-						return
-					}
-					ui.Row().Style(s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(8), s.Wrap(true))).Children(func() {
-						for _, name := range unplaced {
-							name := name
-							ui.Row().
-								Style(s.Of(s.Padding(8, 12), s.Radius(8), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Cursor(s.CursorGrab))).
-								Drag(name).
-								Children(func() {
-									ui.Text(name).Style(s.FontWeight(s.Bold))
-								})
-						}
-					})
-				})
-		})
+		ui.Dynamic(a.monitorCanvas)
+		ui.Text(tr("Placed monitors")).Style(sectionStyle)
+		ui.Dynamic(a.monitorList)
+		ui.Divider()
+		ui.Dynamic(a.unplacedComputers)
+		ui.Text(a.notice).Style(mutedStyle)
 	})
 	card(tr("Server configuration (server.yaml)"), func() {
 		ui.Text(tr("Advanced link/option/hotkey editor. The file is validated as YAML before saving.")).Style(mutedStyle)
