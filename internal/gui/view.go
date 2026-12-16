@@ -1397,7 +1397,7 @@ func logLevelColor(level string) s.Color {
 // colored level, the message and its muted key=value attributes.
 func (a *App) logRow(e logging.Entry) {
 	mono := s.Of(s.Font("monospace"), s.FontSize(12))
-	ui.Row().Style(s.Of(s.Width(s.Fill), s.Height(24), s.Direction(s.Horizontal), s.Gap(10), s.Align(s.Center))).Children(func() {
+	ui.Row().Style(s.Of(s.Width(s.Fill), s.Height(logRowHeight), s.Direction(s.Horizontal), s.Gap(10), s.Align(s.Center))).Children(func() {
 		ui.Text(logEntryTime(e)).Style(mono, s.TextColor(s.Palette.TextMuted), s.Width(62), s.NoShrink(true), s.SingleLine(true))
 		ui.Text(fmt.Sprintf("%-5s", logLevelText(e.Level))).Style(mono, s.FontWeight(s.Bold), s.TextColor(logLevelColor(e.Level)), s.Width(42), s.NoShrink(true), s.SingleLine(true))
 		ui.RichText(func() {
@@ -1417,7 +1417,10 @@ func (a *App) logsView() {
 			ui.SelectNamed(a.logFilter, logFilterLevels, logFilterName).
 				Label(tr("Filter by level")).
 				Style(s.Of(s.Width(120), s.NoShrink(true))).
-				OnChange(a.setLogEntries)
+				OnChange(func() {
+					a.setLogEntries()
+					a.jumpLogToLatest()
+				})
 			secondaryAction(tr("Copy log"), nil, func() {
 				mygo.Clipboard.WriteText(a.visibleLogText())
 				a.notice.Set(tr("Log copied to the system clipboard."))
@@ -1431,7 +1434,9 @@ func (a *App) logsView() {
 				a.notice.Set(tr("Log buffer cleared."))
 			})
 		})
-		logBox := s.Of(s.Width(s.Fill), s.Height(360), s.Padding(8, 10), s.Radius(12), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+		logBox := s.Of(s.Width(s.Fill), s.Height(func() float32 {
+			return logBoxHeight(len(a.logEntries.Get()))
+		}), s.Padding(8, 10), s.Radius(12), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 		ui.Show(func() bool { return len(a.logEntries.Get()) == 0 }, func() {
 			ui.Column().Style(s.Of(logBox, s.Align(s.Center), s.Justify(s.Center))).Children(func() {
 				ui.Text(tr("No log entries to show.")).Style(mutedStyle)
@@ -1439,10 +1444,7 @@ func (a *App) logsView() {
 		}, func() {
 			a.logList = ui.List(a.logEntries, func(e logging.Entry) uint64 { return e.Seq }, func(e logging.Entry, _ ui.ListRow) {
 				a.logRow(e)
-			}).RowHeight(24).Label(tr("Core log")).Style(logBox)
-			if a.autoScroll.Peek() {
-				a.logList.FollowEnd()
-			}
+			}).RowHeight(logRowHeight).Label(tr("Core log")).Style(logBox).FollowEnd()
 		})
 		ui.Row().Style(s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(10), s.Align(s.Center))).Children(func() {
 			if a.logPath != "" {
@@ -1451,19 +1453,12 @@ func (a *App) logsView() {
 				ui.Text(tr("Logs are kept in memory for this session only.")).Style(smallStyle)
 			}
 			ui.Spacer()
-			ui.Text(tr("Auto-scroll")).Style(mutedStyle)
-			sw := ui.Switch(a.autoScroll, "").Label(tr("Auto-scroll"))
-			sw.OnChange(func() {
-				if a.logList == nil || !a.logList.Valid() {
-					return
+			secondaryAction(tr("Jump to latest"), func() bool {
+				if len(a.logEntries.Get()) == 0 || a.logList == nil || !a.logList.Valid() {
+					return true
 				}
-				if a.autoScroll.Peek() {
-					a.logList.FollowEnd()
-					a.logList.ScrollToEnd()
-				} else {
-					a.logList.HoldPlace()
-				}
-			})
+				return a.logList.AtEnd()
+			}, a.jumpLogToLatest)
 		})
 		ui.Text(a.notice).Style(smallStyle)
 	})

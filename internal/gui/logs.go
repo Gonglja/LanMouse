@@ -10,6 +10,29 @@ import (
 	"github.com/egoist/mygo"
 )
 
+// Log list metrics: each row is one monospace line, and the viewport fits
+// the rows it shows, up to logBoxMaxHeight, so a short log leaves no blank
+// rows inside the box.
+const (
+	logRowHeight    = 24
+	logBoxPadding   = 16 // top and bottom 8
+	logBoxMinHeight = 96
+	logBoxMaxHeight = 360
+)
+
+// logBoxHeight returns the log viewport height for a number of visible
+// rows.
+func logBoxHeight(rows int) float32 {
+	h := float32(rows*logRowHeight + logBoxPadding)
+	if h < logBoxMinHeight {
+		return logBoxMinHeight
+	}
+	if h > logBoxMaxHeight {
+		return logBoxMaxHeight
+	}
+	return h
+}
+
 // logFilterLevels are the choices of the logs page level filter, in the
 // order the select shows them. Each one names the lowest level shown, and
 // "all" shows every buffered entry.
@@ -162,6 +185,27 @@ func (a *App) visibleLogText() string {
 		lines = append(lines, logEntryText(e))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// wakeLogRefresh schedules an immediate snapshot refresh for new log
+// lines. It never blocks, so log writers are not held up by the UI.
+func (a *App) wakeLogRefresh() {
+	if a.logWake == nil {
+		return
+	}
+	select {
+	case a.logWake <- struct{}{}:
+	default:
+	}
+}
+
+// jumpLogToLatest scrolls the log list to its newest entry and resumes
+// following new lines. It runs on the UI thread.
+func (a *App) jumpLogToLatest() {
+	if a.logList == nil || !a.logList.Valid() {
+		return
+	}
+	a.logList.ScrollToEnd()
 }
 
 // clearLogs empties the buffer and the logs page together.

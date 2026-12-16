@@ -116,3 +116,34 @@ func TestNewWithBufferStillLogsWhenStderrFails(t *testing.T) {
 		t.Fatalf("buffer missing log when stderr fails: %q", got)
 	}
 }
+
+func TestBufferNotifiesAfterCompleteLines(t *testing.T) {
+	b := NewBuffer(10)
+	calls := 0
+	var seen []Entry
+	b.SetOnWrite(func() {
+		calls++
+		seen = b.Entries()
+	})
+	if _, err := b.Write([]byte("partial")); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 0 {
+		t.Fatalf("partial write notified %d times, want 0", calls)
+	}
+	if _, err := b.Write([]byte(" line\nsecond line\n")); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatalf("write notified %d times, want 1", calls)
+	}
+	if len(seen) != 2 || !strings.Contains(seen[0].Msg, "partial line") {
+		t.Fatalf("callback saw %+v", seen)
+	}
+	if _, err := b.Write([]byte("trailing without newline")); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatalf("incomplete line notified again: %d calls", calls)
+	}
+}

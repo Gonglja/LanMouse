@@ -180,7 +180,6 @@ type App struct {
 	listenModeText    *ui.Signal[string]
 	logEntries        *ui.Signal[[]logging.Entry]
 	logFilter         *ui.Signal[string]
-	autoScroll        *ui.Signal[bool]
 	transfers         *ui.Signal[[]filetransfer.Progress]
 	activeTransfers   *ui.Signal[[]filetransfer.Progress]
 	receivedFiles     *ui.Signal[[]filetransfer.ReceivedFile]
@@ -224,6 +223,9 @@ type App struct {
 	updateLastCheck time.Time
 	updateOptions   updater.Options
 	updateWake      chan struct{}
+	// logWake coalesces log writes into an immediate UI refresh, so new
+	// lines show up and scroll into view without waiting for the poll tick.
+	logWake chan struct{}
 }
 
 // New opens the settings and builds the native UI state.
@@ -241,7 +243,9 @@ func New(settingsFile string) (*App, error) {
 		manager:      m,
 		logBuf:       logging.NewBuffer(2500),
 		done:         make(chan struct{}),
+		logWake:      make(chan struct{}, 1),
 	}
+	a.logBuf.SetOnWrite(a.wakeLogRefresh)
 	level := m.Values.GetDefaulted(config.KeyLogLevel)
 	a.logPath = m.Values.Get(config.KeyLogFile)
 	if a.logPath == "" && m.Values.BoolDefaulted(config.KeyLogToFile) {
@@ -352,7 +356,6 @@ func (a *App) initSignals() {
 	a.listenModeText = ui.NewSignal("")
 	a.logEntries = ui.NewSignalFunc([]logging.Entry(nil), nil)
 	a.logFilter = ui.NewSignal("all")
-	a.autoScroll = ui.NewSignal(true)
 	a.transfers = ui.NewSignalFunc([]filetransfer.Progress(nil), nil)
 	a.activeTransfers = ui.NewSignalFunc([]filetransfer.Progress(nil), nil)
 	a.receivedFiles = ui.NewSignalFunc([]filetransfer.ReceivedFile(nil), nil)
@@ -1754,6 +1757,9 @@ func (a *App) pollLoop() {
 		select {
 		case <-a.done:
 			return
+		case <-a.logWake:
+			a.refreshSnapshot()
+			a.pushSnapshot()
 		case <-t.C:
 			a.refreshSnapshot()
 			a.pushSnapshot()

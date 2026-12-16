@@ -50,6 +50,7 @@ type Buffer struct {
 	entries []Entry
 	seq     uint64
 	part    string
+	onWrite func()
 }
 
 // NewBuffer creates a ring buffer retaining up to limit lines.
@@ -60,13 +61,22 @@ func NewBuffer(limit int) *Buffer {
 	return &Buffer{limit: limit}
 }
 
+// SetOnWrite installs fn to run after lines are appended, so a UI can
+// refresh at once instead of polling. It runs outside the buffer lock, so
+// fn may read the buffer; it must not block since writers call it.
+func (b *Buffer) SetOnWrite(fn func()) {
+	b.mu.Lock()
+	b.onWrite = fn
+	b.mu.Unlock()
+}
+
 // Write implements io.Writer and splits writes into lines.
 func (b *Buffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	s := b.part + string(p)
 	parts := strings.Split(s, "\n")
 	b.part = parts[len(parts)-1]
+	added := false
 	for _, line := range parts[:len(parts)-1] {
 		if line == "" {
 			continue
@@ -76,12 +86,18 @@ func (b *Buffer) Write(p []byte) (int, error) {
 		e := parseEntry(line)
 		e.Seq = b.seq
 		b.entries = append(b.entries, e)
+		added = true
 	}
 	if len(b.lines) > b.limit {
 		b.lines = append([]string(nil), b.lines[len(b.lines)-b.limit:]...)
 	}
 	if len(b.entries) > b.limit {
 		b.entries = append([]Entry(nil), b.entries[len(b.entries)-b.limit:]...)
+	}
+	notify := b.onWrite
+	b.mu.Unlock()
+	if added && notify != nil {
+		notify()
 	}
 	return len(p), nil
 }
