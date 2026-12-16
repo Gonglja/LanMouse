@@ -345,8 +345,6 @@ func (a *App) setRole(role string) {
 	}
 	a.role.Set(role)
 	a.mode.Set(role)
-	a.manager.Values.Set(config.KeyCoreMode, role)
-	_ = a.manager.Save()
 	a.page.Set("overview")
 	a.notice.Set("")
 	a.refreshSecurity()

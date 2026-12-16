@@ -18,7 +18,7 @@ func stubAutoStart(t *testing.T) *[]bool {
 	return &calls
 }
 
-func TestRoleSwitchPersistsLastMode(t *testing.T) {
+func TestRoleSwitchPersistsLastModeOnSave(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "settings.yaml")
 	a, err := New(file)
 	if err != nil {
@@ -29,11 +29,22 @@ func TestRoleSwitchPersistsLastMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if got := m.Values.GetDefaulted(config.KeyCoreMode); got == "client" {
+		t.Fatalf("switching the role tab alone persisted mode = %q", got)
+	}
+	if a.lastMode() == "client" {
+		t.Fatal("switching the role tab alone changed lastMode")
+	}
+	a.saveSettings()
+	m, err = config.Open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if got := m.Values.GetDefaulted(config.KeyCoreMode); got != "client" {
-		t.Fatalf("persisted mode = %q, want client", got)
+		t.Fatalf("persisted mode after save = %q, want client", got)
 	}
 	if a.lastMode() != "client" {
-		t.Fatalf("lastMode = %q, want client", a.lastMode())
+		t.Fatalf("lastMode after save = %q, want client", a.lastMode())
 	}
 	b, err := New(file)
 	if err != nil {

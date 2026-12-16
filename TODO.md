@@ -97,3 +97,10 @@
 - [x] 新增 `coreActive` 信号区分「后台核心是否运行」与「当前角色是否运行」
 - [x] 顶部栏停止按钮改为依据 `coreActive` 启用，任意标签都能停止后台核心
 - [x] 测试与构建通过，重新编译并启动 GUI
+
+# 角色标签切换不再立即持久化模式
+
+- [x] `setRole` 移除 `core/mode` 写入与保存，仅切换视图与当前编辑角色
+- [x] 模式仍会在点击「启动」或「保存设置」时持久化
+- [x] 更新 `TestRoleSwitchPersistsLastModeOnSave` 并验证通过
+- [x] 重新编译并启动 GUI
