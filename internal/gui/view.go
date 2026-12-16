@@ -37,16 +37,6 @@ var (
 	transferBarStyle = s.Of(s.Width(s.Fill), s.Padding(10, 16), s.Gap(8), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 	transferRowStyle = s.Of(s.Width(s.Fill), s.Direction(s.Vertical), s.Gap(4))
 
-	// The sidebar brand icon is the app icon, decoded once for every window
-	// that shows it.
-	sidebarIcon = sync.OnceValue(func() *ui.Bitmap {
-		b, err := ui.DecodeBitmap(appIconPNG)
-		if err != nil {
-			return nil
-		}
-		return b
-	})
-
 	// The role switch is a segmented control: a recessed track holding two
 	// equal segments that share its width, so neither can spill past the
 	// frame.
@@ -200,18 +190,6 @@ func (a *App) workspace(role string) {
 
 func (a *App) sidebar(role string) {
 	ui.Column().Style(sidebarStyle).Children(func() {
-		ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Padding(2, 2))).Children(func() {
-			if icon := sidebarIcon(); icon != nil {
-				ui.Image(icon).Style(s.Of(s.Width(28), s.Height(28), s.Radius(8)))
-			} else {
-				ui.Box().Style(s.Of(s.Width(28), s.Height(28), s.Radius(8), s.Align(s.Center), s.Justify(s.Center), s.Background(s.Palette.Accent))).Children(func() {
-					ui.Text("D").Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(s.Palette.AccentText))
-				})
-			}
-			ui.Column().Style(s.Of(s.Gap(0))).Children(func() {
-				ui.Text("Lan Mouse").Style(s.Of(s.FontSize(13), s.FontWeight(s.Bold)))
-			})
-		})
 		a.roleTabs()
 		ui.Sidebar(a.page, func() {
 			if role == "server" {
