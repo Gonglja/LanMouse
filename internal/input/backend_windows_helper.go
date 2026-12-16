@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"net"
 	"os"
@@ -102,14 +103,13 @@ func handleHelperRequest(injector *desktopInjector, op byte, args []byte) ([]byt
 		if len(args) < 8 {
 			return nil, errors.New("short setCursor payload")
 		}
-		x := int32(binary.LittleEndian.Uint32(args[0:4]))
-		y := int32(binary.LittleEndian.Uint32(args[4:8]))
+		x := int(int32(binary.LittleEndian.Uint32(args[0:4])))
+		y := int(int32(binary.LittleEndian.Uint32(args[4:8])))
+		w, _, _ := procGetSystemMetrics.Call(0)
+		h, _, _ := procGetSystemMetrics.Call(1)
+		in := absoluteMouseInput(x, y, image.Rect(0, 0, int(w), int(h)))
 		return nil, injector.do(func() error {
-			r, _, e := procSetCursorPos.Call(uintptr(int(x)), uintptr(int(y)))
-			if r == 0 {
-				return e
-			}
-			return nil
+			return sendAbsoluteMouse(in)
 		})
 	case helperOpSendMouse:
 		if len(args) < 8 {

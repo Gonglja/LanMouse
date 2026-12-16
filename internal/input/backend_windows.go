@@ -40,6 +40,7 @@ const (
 	inputKeyboard        = 1
 	keyEventKeyUp        = 0x0002
 	mouseEventMove       = 0x0001
+	mouseEventAbsolute   = 0x8000
 	mouseEventLeftDown   = 0x0002
 	mouseEventLeftUp     = 0x0004
 	mouseEventRightDown  = 0x0008
@@ -148,6 +149,42 @@ func (b *WindowsBackend) CursorPos() (int, int) {
 	})
 	return int(p.X), int(p.Y)
 }
+
+// absoluteMouseInput builds a SendInput absolute mouse move for pixel (x, y)
+// inside shape. Absolute SendInput coordinates are normalised to 0..65535 over
+// the primary screen (MOUSEEVENTF_VIRTUALDESK is not set). Moving with
+// SendInput rather than SetCursorPos generates a real mouse-move input event,
+// so a cursor hidden by Windows (hide-while-typing, touch/pen input, or an
+// application) becomes visible again and WM_MOUSEMOVE / WM_SETCURSOR fire.
+func absoluteMouseInput(x, y int, shape image.Rectangle) winInput {
+	in := winInput{Type: inputMouse}
+	in.Mouse.Flags = mouseEventMove | mouseEventAbsolute
+	in.Mouse.DX = absoluteMouseAxis(x, shape.Min.X, shape.Dx())
+	in.Mouse.DY = absoluteMouseAxis(y, shape.Min.Y, shape.Dy())
+	return in
+}
+
+func absoluteMouseAxis(v, min, span int) int32 {
+	if span <= 1 {
+		return 0
+	}
+	r := v - min
+	if r < 0 {
+		r = 0
+	} else if r > span-1 {
+		r = span - 1
+	}
+	return int32((r*65535 + (span-1)/2) / (span - 1))
+}
+
+func sendAbsoluteMouse(in winInput) error {
+	r, _, e := procSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
+	if r == 0 {
+		return e
+	}
+	return nil
+}
+
 func (b *WindowsBackend) MoveCursor(x, y int) error {
 	if h := b.inputHelper(); h != nil {
 		if err := h.setCursor(x, y); err == nil {
@@ -155,12 +192,9 @@ func (b *WindowsBackend) MoveCursor(x, y int) error {
 		}
 		b.dropInputHelper(h)
 	}
+	in := absoluteMouseInput(x, y, b.Shape())
 	return b.injector.do(func() error {
-		r, _, e := procSetCursorPos.Call(uintptr(x), uintptr(y))
-		if r == 0 {
-			return e
-		}
-		return nil
+		return sendAbsoluteMouse(in)
 	})
 }
 
