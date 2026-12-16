@@ -84,15 +84,21 @@ type App struct {
 	ballSel    map[string]bool
 	ballSelRev *ui.Signal[int]
 	// Auto-save state: fingerprints of the settings and layout pages as
-	// they were last persisted, and how long changes have been pending.
-	savedSettingsFP string
-	savedLayoutFP   string
-	settle          int
-	awake           func()
-	keepAwake       func()
-	done            chan struct{}
-	doneOnce        sync.Once
-	busy            atomic.Bool
+	// they were last persisted, the state whose save failed last (so a bad
+	// value is not retried on every poll), and how long changes have been
+	// pending. The fingerprints are read by the poll loop and updated from
+	// the UI thread, so saveMu guards them.
+	saveMu           sync.Mutex
+	savedSettingsFP  string
+	savedLayoutFP    string
+	failedSettingsFP string
+	failedLayoutFP   string
+	settle           int
+	awake            func()
+	keepAwake        func()
+	done             chan struct{}
+	doneOnce         sync.Once
+	busy             atomic.Bool
 
 	snapMu sync.Mutex
 	snap   snapshot
@@ -785,11 +791,17 @@ func (a *App) layoutFingerprint() string {
 }
 
 // autoSave persists changes once their fingerprint has stayed stable for two
-// consecutive polls (~700ms), so typing does not save halfway through.
+// consecutive polls (~700ms), so typing does not save halfway through. The
+// fingerprints only advance when the save succeeds, and a value that failed
+// validation is not retried until the user edits it again.
 func (a *App) autoSave() {
 	settingsFP := a.settingsFingerprint()
 	layoutFP := a.layoutFingerprint()
-	if settingsFP == a.savedSettingsFP && layoutFP == a.savedLayoutFP {
+	a.saveMu.Lock()
+	unchanged := settingsFP == a.savedSettingsFP && layoutFP == a.savedLayoutFP
+	failed := settingsFP == a.failedSettingsFP && layoutFP == a.failedLayoutFP
+	a.saveMu.Unlock()
+	if unchanged || failed {
 		a.settle = 0
 		return
 	}
@@ -798,26 +810,38 @@ func (a *App) autoSave() {
 		return
 	}
 	a.settle = 0
-	a.savedSettingsFP = settingsFP
-	a.savedLayoutFP = layoutFP
+	save := func(applyLanguage bool) {
+		ok := a.saveChangedSettings(applyLanguage)
+		a.saveMu.Lock()
+		if ok {
+			a.savedSettingsFP = settingsFP
+			a.savedLayoutFP = layoutFP
+			a.failedSettingsFP, a.failedLayoutFP = "", ""
+		} else {
+			a.failedSettingsFP = settingsFP
+			a.failedLayoutFP = layoutFP
+		}
+		a.saveMu.Unlock()
+	}
 	w := a.currentWindow()
 	if w == nil || w.IsDestroyed() {
-		a.saveChangedSettings(false)
+		save(false)
 		return
 	}
-	w.Update(func() { a.saveChangedSettings(true) })
+	w.Update(func() { save(true) })
 }
 
 // saveChangedSettings persists the current signals and, when monitors are
 // placed, regenerates the layout configuration. applyLanguage refreshes the
-// interface when the language select changed since it was last applied.
-func (a *App) saveChangedSettings(applyLanguage bool) {
+// interface when the language select changed since it was last applied. It
+// reports whether the settings were written.
+func (a *App) saveChangedSettings(applyLanguage bool) bool {
 	// Keep the persisted mode as it was: the role tab is only a view switch
 	// until the user starts the core or saves explicitly.
 	if err := a.applySettingsFromSignalsWithMode(a.lastMode()); err != nil {
 		a.notice.Set(err.Error())
 		a.log.Error("could not save settings", "error", err)
-		return
+		return false
 	}
 	if len(a.monitors.Peek()) > 0 {
 		a.applyLayoutToConfig()
@@ -826,6 +850,7 @@ func (a *App) saveChangedSettings(applyLanguage bool) {
 		a.applyLanguage()
 	}
 	a.log.Info("settings saved automatically")
+	return true
 }
 
 // saveSettingsAndLanguage saves the settings page and applies the selected

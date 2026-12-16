@@ -233,6 +233,40 @@ func TestClientScrollScaleAutoSave(t *testing.T) {
 	}
 }
 
+func TestAutoSaveFailureKeepsUnsavedState(t *testing.T) {
+	prev := currentUILang()
+	setUILang("en")
+	t.Cleanup(func() { setUILang(prev) })
+	file := filepath.Join(t.TempDir(), "settings.yaml")
+	a, err := New(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseline := a.savedSettingsFP
+	a.port.Set("not-a-port")
+	a.autoSave()
+	a.autoSave()
+	if a.savedSettingsFP != baseline {
+		t.Fatal("failed auto-save marked the invalid settings as saved")
+	}
+	if a.failedSettingsFP == "" {
+		t.Fatal("failed auto-save did not record the rejected state")
+	}
+	a.port.Set("25002")
+	a.autoSave()
+	a.autoSave()
+	m, err := config.Open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Values.Get(config.KeyCorePort); got != "25002" {
+		t.Fatalf("saved port after fixing the value = %q, want 25002", got)
+	}
+	if a.failedSettingsFP != "" || a.savedSettingsFP == baseline {
+		t.Fatal("successful auto-save did not advance the saved fingerprint")
+	}
+}
+
 func TestSettingsAutoSaveOnChange(t *testing.T) {
 	prev := currentUILang()
 	setUILang("en")
