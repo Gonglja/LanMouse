@@ -166,3 +166,40 @@ func TestRoleSwitchKeepsRunningCore(t *testing.T) {
 	}
 	a.stopCore()
 }
+
+func TestOverviewFollowsSelectedRole(t *testing.T) {
+	prev := currentUILang()
+	setUILang("en")
+	t.Cleanup(func() { setUILang(prev) })
+	a, err := New(t.TempDir() + "/settings.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.mu.Lock()
+	a.core = &coreapp.Core{Mode: coreapp.ModeServer}
+	a.runMode = "server"
+	a.mu.Unlock()
+	a.role.Set("server")
+	a.applySnapshot(a.computeSnapshot())
+
+	tt := ui.NewTester(a.view, 1100, 760)
+	if texts := joined(tt); !strings.Contains(texts, "Server running") {
+		t.Fatalf("server overview missing running status: %s", texts)
+	}
+	if err := tt.Click("Client"); err != nil {
+		t.Fatalf("click client tab: %v", err)
+	}
+	a.refreshSnapshot()
+	a.snapMu.Lock()
+	snap := a.snap
+	a.snapMu.Unlock()
+	a.applySnapshot(snap)
+	texts := joined(tt)
+	if !strings.Contains(texts, "Connection status") || strings.Contains(texts, "Server running") {
+		t.Fatalf("client overview shows wrong role state: %s", texts)
+	}
+	if !strings.Contains(texts, "Stopped") {
+		t.Fatalf("client overview should show stopped state: %s", texts)
+	}
+	a.stopCore()
+}

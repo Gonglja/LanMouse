@@ -83,3 +83,10 @@
 - [x] 热键重启用运行中模式，避免切换标签后按旧配置重启
 - [x] 新增 `TestRoleSwitchKeepsRunningCore`，`go test ./...` 与 `go build ./...` 通过
 - [x] 重新编译并启动 GUI
+
+# 概览页随角色标签切换状态
+
+- [x] `computeSnapshot` 按当前选中角色过滤核心状态：运行时核心属于另一角色则显示该角色未运行状态
+- [x] `setRole` 切换后立即刷新快照并应用，不等待轮询
+- [x] 新增 `TestOverviewFollowsSelectedRole`
+- [x] 测试与构建通过，重新编译并启动 GUI

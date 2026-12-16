@@ -346,6 +346,13 @@ func (a *App) setRole(role string) {
 	a.page.Set("overview")
 	a.notice.Set("")
 	a.refreshSecurity()
+	// Refresh the snapshot immediately so the overview and top bar show the
+	// newly selected role's state without waiting for the poll tick.
+	a.refreshSnapshot()
+	a.snapMu.Lock()
+	snap := a.snap
+	a.snapMu.Unlock()
+	a.applySnapshot(snap)
 }
 
 func (a *App) isServer() bool { return a.role != nil && a.role.Peek() == "server" }
@@ -1261,6 +1268,17 @@ func (a *App) computeSnapshot() snapshot {
 		st = core.Status()
 	}
 	a.mu.Unlock()
+	// The overview shows the selected role's state. A core running in the
+	// other role stays alive but is not reported as this role running.
+	if st.Running {
+		role := "server"
+		if a.role != nil && a.role.Peek() != "" {
+			role = normalizeMode(a.role.Peek())
+		}
+		if normalizeMode(string(st.Mode)) != role {
+			st = app.Status{}
+		}
+	}
 	s := snapshot{running: st.Running, logs: a.logBuf.String(), transfers: st.FileTransfers}
 	remote := strings.TrimSpace(a.manager.Values.GetDefaulted(config.KeyClientRemoteHost))
 	port := a.manager.Values.GetDefaulted(config.KeyCorePort)
