@@ -30,3 +30,23 @@ func TestQUICTranslationExists(t *testing.T) {
 	}
 	setUILang("en")
 }
+
+func TestServerOverviewExtendedTranslations(t *testing.T) {
+	prev := currentUILang()
+	t.Cleanup(func() { setUILang(prev) })
+	setUILang("zh-Hans")
+	for _, key := range []string{
+		"Local IP addresses",
+		"Hostname",
+		"Listen address",
+		"All interfaces (0.0.0.0)",
+		"Specified address only",
+		"Copy address",
+		"Copied address to the clipboard.",
+		"No LAN IPv4 address found.",
+	} {
+		if tr(key) == key {
+			t.Fatalf("missing zh-Hans translation for %q", key)
+		}
+	}
+}

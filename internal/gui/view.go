@@ -338,15 +338,54 @@ func (a *App) serverOverviewView() {
 			})))
 			ui.Text(a.status).Style(s.Of(s.FontSize(19), s.FontWeight(s.Bold)))
 			ui.Spacer()
+			secondaryAction(tr("Copy address"), func() bool { return a.connectAddr.Get() == "" }, func() {
+				mygo.Clipboard.WriteText(a.connectAddr.Peek())
+				a.notice.Set(tr("Copied address to the clipboard."))
+			})
 			secondaryAction(tr("Server settings"), nil, func() { a.page.Set("settings") })
 		})
 		ui.Text(a.statusDetail).Style(s.TextColor(s.Palette.TextMuted))
 		ui.Divider()
 		ui.Form(func() {
+			ui.Field(tr("Local IP addresses"), func() {
+				ui.Text(func() string {
+					if ips := a.localIPsText.Get(); ips != "" {
+						return ips
+					}
+					return tr("No LAN IPv4 address found.")
+				}).Selectable().Style(smallStyle)
+			})
+			ui.Field(tr("Hostname"), func() {
+				ui.Text(func() string {
+					if h := a.hostnameText.Get(); h != "" {
+						return h
+					}
+					return "—"
+				}).Selectable()
+			})
+			ui.Field(tr("Computer name"), func() {
+				ui.Text(func() string {
+					if n := strings.TrimSpace(a.computerName.Get()); n != "" {
+						return n
+					}
+					return "—"
+				}).Selectable()
+			})
+			ui.Field(tr("Listen address"), func() {
+				ui.Column().Style(s.Of(s.Gap(2))).Children(func() {
+					ui.Text(a.listenAddrText).Selectable().Style(smallStyle)
+					ui.Show(func() bool { return a.listenModeText.Get() != "" }, func() {
+						ui.Text(func() string { return tr(a.listenModeText.Get()) }).Style(smallStyle)
+					})
+				})
+			})
 			ui.Field(tr("Connected clients"), func() { ui.Text(a.clientsText) })
 			ui.Field(tr("Active computer"), func() { ui.Text(a.activeText) })
 			ui.Field(tr("Settings file"), func() { ui.Text(a.SettingsFile()).Selectable().Style(smallStyle) })
 			ui.Field(tr("Server config"), func() { ui.Text(a.serverConfigPath).Selectable().Style(smallStyle) })
+		})
+		ui.Show(func() bool { return a.notice.Get() != "" }, func() {
+			ui.Text(a.notice).Style(smallStyle)
 		})
 	})
 }
