@@ -42,6 +42,7 @@ type gridCell struct {
 
 type snapshot struct {
 	running     bool
+	coreActive  bool
 	status      string
 	detail      string
 	localIPs    string
@@ -132,6 +133,8 @@ type App struct {
 	heartbeatOn        *ui.Signal[bool]
 	win32Foreground    *ui.Signal[bool]
 
+	running           *ui.Signal[bool]
+	coreActive        *ui.Signal[bool]
 	status            *ui.Signal[string]
 	statusDetail      *ui.Signal[string]
 	clientsText       *ui.Signal[string]
@@ -148,7 +151,6 @@ type App struct {
 	certArt           *ui.Signal[string]
 	trustedText       *ui.Signal[string]
 	serverConfigPath  *ui.Signal[string]
-	running           *ui.Signal[bool]
 	serverConfig      *ui.Signal[string]
 	hotkeyRows        *ui.Signal[[]hotkeyRow]
 	hotkeyEditing     *ui.Signal[int]
@@ -228,6 +230,7 @@ func New(settingsFile string) (*App, error) {
 	a.listenModeText.Set(a.snap.listenMode)
 	a.logText.Set(a.snap.logs)
 	a.running.Set(a.snap.running)
+	a.coreActive.Set(a.snap.coreActive)
 	a.refreshWinHelper()
 	return a, nil
 }
@@ -303,6 +306,7 @@ func (a *App) initSignals() {
 	a.trustedText = ui.NewSignal("")
 	a.serverConfigPath = ui.NewSignal("")
 	a.running = ui.NewSignal(false)
+	a.coreActive = ui.NewSignal(false)
 	a.serverConfig = ui.NewSignal("")
 	a.hotkeyRows = ui.NewSignalFunc([]hotkeyRow(nil), nil)
 	a.hotkeyEditing = ui.NewSignal(-1)
@@ -1270,6 +1274,7 @@ func (a *App) computeSnapshot() snapshot {
 	a.mu.Unlock()
 	// The overview shows the selected role's state. A core running in the
 	// other role stays alive but is not reported as this role running.
+	coreActive := st.Running
 	if st.Running {
 		role := "server"
 		if a.role != nil && a.role.Peek() != "" {
@@ -1279,7 +1284,7 @@ func (a *App) computeSnapshot() snapshot {
 			st = app.Status{}
 		}
 	}
-	s := snapshot{running: st.Running, logs: a.logBuf.String(), transfers: st.FileTransfers}
+	s := snapshot{running: st.Running, coreActive: coreActive, logs: a.logBuf.String(), transfers: st.FileTransfers}
 	remote := strings.TrimSpace(a.manager.Values.GetDefaulted(config.KeyClientRemoteHost))
 	port := a.manager.Values.GetDefaulted(config.KeyCorePort)
 	portInt := a.manager.Values.IntDefaulted(config.KeyCorePort)
@@ -1366,6 +1371,7 @@ func (a *App) refreshSnapshot() {
 
 func (a *App) applySnapshot(s snapshot) {
 	a.running.Set(s.running)
+	a.coreActive.Set(s.coreActive)
 	a.status.Set(s.status)
 	a.statusDetail.Set(s.detail)
 	a.clientsText.Set(s.clients)

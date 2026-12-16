@@ -254,7 +254,7 @@ func (a *App) topBar() {
 		}, func() {
 			primaryAction(tr("Start"), func() bool { return a.running.Get() || a.busy.Load() }, func() { a.startFromUI("client") })
 		})
-		secondaryAction(tr("Stop"), func() bool { return !a.running.Get() }, a.stopFromUI)
+		secondaryAction(tr("Stop"), func() bool { return !a.coreActive.Get() }, a.stopFromUI)
 	})
 }
 

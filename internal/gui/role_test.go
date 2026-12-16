@@ -201,5 +201,8 @@ func TestOverviewFollowsSelectedRole(t *testing.T) {
 	if !strings.Contains(texts, "Stopped") {
 		t.Fatalf("client overview should show stopped state: %s", texts)
 	}
+	if !a.coreActive.Get() {
+		t.Fatal("background server core should keep Stop available from the client tab")
+	}
 	a.stopCore()
 }
