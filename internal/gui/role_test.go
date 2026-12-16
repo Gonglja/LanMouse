@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	coreapp "github.com/lan-mouse/lan-mouse/app"
 )
 
 func joined(tt *ui.Tester) string { return strings.Join(tt.Texts(), " | ") }
@@ -130,4 +131,38 @@ func TestServerOverviewHidesDetailPathsByDefault(t *testing.T) {
 	if !strings.Contains(joined(tt), "Settings file") {
 		t.Fatalf("expanded overview missing settings file: %s", joined(tt))
 	}
+}
+
+func TestRoleSwitchKeepsRunningCore(t *testing.T) {
+	prev := currentUILang()
+	setUILang("en")
+	t.Cleanup(func() { setUILang(prev) })
+	a, err := New(t.TempDir() + "/settings.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a running server core without opening sockets.
+	a.mu.Lock()
+	a.core = &coreapp.Core{}
+	a.runMode = "server"
+	a.mu.Unlock()
+	a.role.Set("server")
+
+	a.setRole("client")
+	if !a.coreRunning() {
+		t.Fatal("switching the role tab stopped the running core")
+	}
+	if a.busy.Load() {
+		t.Fatal("switching the role tab triggered a stop")
+	}
+	if a.role.Peek() != "client" {
+		t.Fatalf("role = %q, want client", a.role.Peek())
+	}
+	a.mu.Lock()
+	rm := a.runMode
+	a.mu.Unlock()
+	if rm != "server" {
+		t.Fatalf("running mode = %q, want server", rm)
+	}
+	a.stopCore()
 }

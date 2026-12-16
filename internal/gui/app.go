@@ -65,6 +65,7 @@ type App struct {
 
 	mu        sync.Mutex
 	core      *app.Core
+	runMode   string
 	win       *mygo.Window
 	tray      *mygo.Tray
 	quitting  bool
@@ -330,14 +331,13 @@ func (a *App) initSignals() {
 	a.layoutZoom = ui.NewSignal(float32(1))
 }
 
-// setRole switches the active role tab, stopping any running core first.
+// setRole switches the role view and configured role. A running core keeps
+// running in the mode it was started with, so browsing the other role's
+// settings does not drop live connections.
 func (a *App) setRole(role string) {
 	role = normalizeMode(role)
 	if a.role != nil && a.role.Peek() == role {
 		return
-	}
-	if a.coreRunning() {
-		a.stopFromUI()
 	}
 	a.role.Set(role)
 	a.mode.Set(role)
@@ -1139,7 +1139,12 @@ func (a *App) startFromUI(mode string) {
 // restartCoreFromHotkey restarts the core in the current mode after a
 // restartServer hotkey action.
 func (a *App) restartCoreFromHotkey() {
-	mode := a.mode.Peek()
+	a.mu.Lock()
+	mode := a.runMode
+	a.mu.Unlock()
+	if mode == "" {
+		mode = a.mode.Peek()
+	}
 	if mode == "" {
 		mode = "server"
 	}
@@ -1167,6 +1172,7 @@ func (a *App) startCoreMode(mode string) {
 	}
 	a.mu.Lock()
 	a.core = core
+	a.runMode = mode
 	a.mu.Unlock()
 	a.acquirePower()
 	a.log.Info("core started", "mode", mode)
@@ -1193,6 +1199,7 @@ func (a *App) stopCore() {
 	a.mu.Lock()
 	core := a.core
 	a.core = nil
+	a.runMode = ""
 	if core != nil {
 		core.Stop()
 	}
