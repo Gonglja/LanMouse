@@ -54,6 +54,20 @@ var (
 	roleTabStyle    = s.Of(s.Width(0), s.Grow(1), s.NoShrink(false), s.MaxLines(1), s.Padding(5, 6), s.Radius(7), s.BorderWidth(0), s.Justify(s.Center), s.FontSize(12))
 	roleTabActive   = s.Of(roleTabStyle, s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText), s.FontWeight(s.Semibold), s.Hover(s.Background(s.Palette.AccentHover)), s.Pressed(s.Background(s.Palette.AccentPressed)))
 	roleTabIdle     = s.Of(roleTabStyle, s.Background(s.Palette.Background), s.TextColor(s.Palette.TextMuted), s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)), s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Text)))
+
+	// The default themes fade the accent to gray when the window is inactive
+	// (the mouse leaves or another window takes the keyboard). Keep the accent
+	// color there so primary buttons and accent controls stay recognizable.
+	appLightTheme = sync.OnceValue(func() *ui.Theme {
+		th := *ui.LightTheme()
+		th.InactiveAccent = th.Accent
+		return &th
+	})
+	appDarkTheme = sync.OnceValue(func() *ui.Theme {
+		th := *ui.DarkTheme()
+		th.InactiveAccent = th.Accent
+		return &th
+	})
 )
 
 // primaryAction, secondaryAction and dangerAction keep buttons consistent:
@@ -81,6 +95,15 @@ func dangerAction(label string, onClick func()) {
 
 func stepButton(label string, onClick func()) {
 	ui.Button(label).Style(stepBtnStyle).OnClick(onClick)
+}
+
+// saveBar renders the shared bottom-of-page save row: one primary "Save
+// settings" button followed by the page notice.
+func (a *App) saveBar(onClick func()) {
+	ui.Row().Style(rowStyle).Children(func() {
+		primaryAction(tr("Save settings"), nil, onClick)
+		ui.Text(a.notice).Style(s.Grow(1), mutedStyle)
+	})
 }
 
 func modeName(v string) string {
@@ -121,6 +144,7 @@ func (a *App) pageTitle(p string) string {
 }
 
 func (a *App) view() {
+	ui.Current().SetThemes(appLightTheme(), appDarkTheme())
 	_ = a.langRev.Get()
 	// The window body runs once; reactive Show rebuilds the workspace when
 	// the top-left role tab changes.
@@ -451,18 +475,14 @@ func (a *App) computersView() {
 				})
 			})
 		})
-		ui.Row().Style(rowStyle).Children(func() {
-			primaryAction(tr("Save settings"), nil, a.saveSettings)
-			ui.Text(a.notice).Style(s.Grow(1), mutedStyle)
-		})
 	})
+	a.saveBar(a.saveSettings)
 }
 
 func (a *App) layoutView() {
 	card(tr("Monitor arrangement"), func() {
 		ui.Text(tr("Drag monitors freely to match their physical arrangement. Screens snap to nearby edges; touching edges with overlap create switch links. Resolutions scale proportionally and update automatically.")).Style(mutedStyle)
 		ui.Row().Style(rowWrapStyle).Children(func() {
-			primaryAction(tr("Apply layout"), nil, a.applyLayoutToConfig)
 			secondaryAction(tr("Auto arrange"), nil, a.autoArrangeLayout)
 			secondaryAction(tr("Refresh resolutions"), nil, a.refreshMonitorResolutions)
 			secondaryAction(tr("Open layout file"), nil, func() {
@@ -481,8 +501,8 @@ func (a *App) layoutView() {
 		})
 		ui.Divider()
 		ui.Dynamic(a.unplacedComputers)
-		ui.Text(a.notice).Style(mutedStyle)
 	})
+	a.saveBar(a.applyLayoutToConfig)
 }
 
 func (a *App) hotkeysView() {
@@ -548,10 +568,8 @@ func (a *App) hotkeysView() {
 			a.toggleRow(tr("Enabled"), "", a.hotkeyRuleEnabled)
 		})
 		ui.Row().Style(rowStyle).Children(func() {
-			primaryAction(tr("Save hotkey"), nil, a.submitHotkey)
 			secondaryAction(tr("New"), nil, a.resetHotkeyForm)
 			secondaryAction(tr("Reload from server config"), nil, a.reloadHotkeysFromConfig)
-			ui.Text(a.notice).Style(s.Grow(1), mutedStyle)
 		})
 		ui.Text(a.hotkeyApplied).Style(mutedStyle)
 	})
@@ -595,6 +613,7 @@ func (a *App) hotkeysView() {
 			})
 		})
 	})
+	a.saveBar(a.submitHotkey)
 }
 
 func hotkeyTriggerKindName(kind string) string {
@@ -721,10 +740,6 @@ func (a *App) settingsView() {
 			ui.Field(tr("Interface language"), func() {
 				ui.SelectNamed(a.lang, []string{"zh-Hans", "en"}, languageName).Label(tr("Interface language"))
 			})
-		})
-		ui.Row().Style(rowStyle).Children(func() {
-			primaryAction(tr("Apply language"), nil, a.applyLanguage)
-			ui.Text(a.notice).Style(s.Grow(1), mutedStyle)
 		})
 		ui.Divider()
 		a.toggleRowChange(tr("Launch at login"), tr("Start automatically when you sign in, using the last role."), a.autoStart, a.onAutoStartToggled)
@@ -863,10 +878,7 @@ func (a *App) settingsView() {
 		})
 		ui.Text(a.updateStatus).Style(mutedStyle)
 	})
-	ui.Row().Style(rowStyle).Children(func() {
-		primaryAction(tr("Save settings"), nil, a.saveSettings)
-		ui.Text(a.notice).Style(s.Grow(1), mutedStyle)
-	})
+	a.saveBar(a.saveSettingsAndLanguage)
 }
 
 func (a *App) securityView() {

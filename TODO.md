@@ -104,3 +104,13 @@
 - [x] 模式仍会在点击「启动」或「保存设置」时持久化
 - [x] 更新 `TestRoleSwitchPersistsLastModeOnSave` 并验证通过
 - [x] 重新编译并启动 GUI
+
+# 统一 GUI 保存配置按钮
+
+- [x] 探索项目上下文（各配置页保存/应用按钮位置与文案）
+- [x] 澄清问题（只统一文案与位置，保留各页保存逻辑）
+- [x] 提出方案并获得批准
+- [x] 编写设计文档 docs/superpowers/specs/2026-12-16-unified-save-button-design.md
+- [x] 实现 saveBar 公共底栏并接入电脑/布局/快捷键/设置页
+- [x] 清理不再使用的 i18n 词条并补充测试
+- [x] 验证：go build ./... 与 go test ./... 通过

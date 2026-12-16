@@ -668,6 +668,19 @@ func (a *App) saveSettings() {
 	a.notice.Set(tr("Settings saved."))
 }
 
+// saveSettingsAndLanguage saves the settings page and applies the selected
+// interface language in the same action. If saving fails, the error is kept
+// and the language is left untouched.
+func (a *App) saveSettingsAndLanguage() {
+	if err := a.applySettingsFromSignals(); err != nil {
+		a.notice.Set(err.Error())
+		a.log.Error("could not save settings", "error", err)
+		return
+	}
+	a.applyLanguage()
+	a.notice.Set(tr("Settings saved."))
+}
+
 func (a *App) refreshSecurity() {
 	keySize, _ := strconv.Atoi(strings.TrimSpace(a.keySize.Peek()))
 	fp, art := "", ""

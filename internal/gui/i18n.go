@@ -232,7 +232,6 @@ var zhHans = map[string]string{
 	"Action parameter":                          "动作参数",
 	"computer, direction, key, command or text": "电脑名、方向、按键、命令或文本",
 	"Add action":                                "添加动作",
-	"Save hotkey":                               "保存快捷键",
 	"New":                                       "新建",
 	"Enabled":                                   "已启用",
 	"Edit":                                      "编辑",
@@ -312,7 +311,6 @@ var zhHans = map[string]string{
 	"Save":                                                     "保存",
 	"Language":                                                 "语言",
 	"Interface language":                                       "界面语言",
-	"Apply language":                                           "应用语言",
 	"Language changed.":                                        "界面语言已切换。",
 
 	// Security
@@ -477,7 +475,6 @@ var zhHans = map[string]string{
 	"Drag monitors freely to match their physical arrangement. Screens snap to nearby edges; touching edges with overlap create switch links. Resolutions scale proportionally and update automatically.": "自由拖动显示器以匹配实际摆放位置。靠近其他屏幕边缘时会自动吸附；边缘贴合且有重叠时会生成跨屏切换链接。分辨率按比例显示并自动更新。",
 	"Auto arrange":                    "自动排列",
 	"Refresh resolutions":             "重新检测分辨率",
-	"Apply layout":                    "应用布局",
 	"Placed monitors":                 "已放置的显示器",
 	"Reset zoom":                      "重置缩放",
 	"Scroll over the canvas to zoom.": "在画布上滚动鼠标滚轮可缩放。",

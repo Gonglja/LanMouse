@@ -206,3 +206,39 @@ func TestOverviewFollowsSelectedRole(t *testing.T) {
 	}
 	a.stopCore()
 }
+
+func TestConfigPagesShareSaveButton(t *testing.T) {
+	prev := currentUILang()
+	setUILang("en")
+	t.Cleanup(func() { setUILang(prev) })
+	a, err := New(t.TempDir() + "/settings.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tt := ui.NewTester(a.view, 1100, 1200)
+	check := func(page string) {
+		t.Helper()
+		texts := joined(tt)
+		if !strings.Contains(texts, "Save settings") {
+			t.Fatalf("%s missing unified save button: %s", page, texts)
+		}
+		for _, old := range []string{"Apply layout", "Apply language", "Save hotkey"} {
+			if strings.Contains(texts, old) {
+				t.Fatalf("%s still shows old button %q: %s", page, old, texts)
+			}
+		}
+	}
+	for _, page := range []string{"Computers", "Screen layout", "Hotkeys", "Server settings"} {
+		if err := tt.Click(page); err != nil {
+			t.Fatalf("click %s: %v", page, err)
+		}
+		check(page)
+	}
+	if err := tt.Click("Client"); err != nil {
+		t.Fatalf("click Client tab: %v", err)
+	}
+	if err := tt.Click("Client settings"); err != nil {
+		t.Fatalf("click Client settings: %v", err)
+	}
+	check("Client settings")
+}
