@@ -570,8 +570,16 @@ func parseFloatField(name, raw string, lo, hi float64) (float64, error) {
 }
 
 // applySettingsFromSignals validates the native UI fields and persists them.
-// It reads signals with Peek, so it is safe from button/menu handlers.
+// It reads signals with Peek, so it is safe from button/menu handlers. The
+// role currently being viewed is persisted as the last mode.
 func (a *App) applySettingsFromSignals() error {
+	return a.applySettingsFromSignalsWithMode(normalizeMode(a.mode.Peek()))
+}
+
+// applySettingsFromSignalsWithMode is applySettingsFromSignals with an
+// explicit mode to persist, used by auto-save to keep the stored mode when
+// the user only switched role tabs to view another page.
+func (a *App) applySettingsFromSignalsWithMode(mode string) error {
 	v := a.manager.Values
 	port, err := parseIntField(tr("Port"), a.port.Peek(), 1, 65535)
 	if err != nil {
@@ -622,7 +630,7 @@ func (a *App) applySettingsFromSignals() error {
 		return err
 	}
 
-	v.Set(config.KeyCoreMode, normalizeMode(a.mode.Peek()))
+	v.Set(config.KeyCoreMode, normalizeMode(mode))
 	v.Set(config.KeyCoreComputerName, strings.TrimSpace(a.computerName.Peek()))
 	v.Set(config.KeyCoreInterface, strings.TrimSpace(a.interfaceAddr.Peek()))
 	v.Set(config.KeyCorePort, strconv.Itoa(port))
@@ -734,10 +742,11 @@ func (a *App) saveSettings() {
 
 // settingsFingerprint summarizes every signal that applySettingsFromSignals
 // persists, plus the interface language, so the poll loop can detect user
-// edits and save them without an explicit save button.
+// edits and save them without an explicit save button. The role tab is left
+// out on purpose: switching tabs only changes the view, not the saved mode.
 func (a *App) settingsFingerprint() string {
 	p := []string{
-		a.mode.Peek(), a.computerName.Peek(), a.interfaceAddr.Peek(), a.port.Peek(),
+		a.computerName.Peek(), a.interfaceAddr.Peek(), a.port.Peek(),
 		a.remoteHost.Peek(), a.retryInterval.Peek(), a.heartbeat.Peek(),
 		a.protocolName.Peek(), a.logLevel.Peek(), a.certPath.Peek(), a.keySize.Peek(),
 		a.clipboardSize.Peek(), a.fileTransferLimit.Peek(), a.switchDelay.Peek(),
@@ -802,7 +811,9 @@ func (a *App) autoSave() {
 // placed, regenerates the layout configuration. applyLanguage refreshes the
 // interface when the language select changed since it was last applied.
 func (a *App) saveChangedSettings(applyLanguage bool) {
-	if err := a.applySettingsFromSignals(); err != nil {
+	// Keep the persisted mode as it was: the role tab is only a view switch
+	// until the user starts the core or saves explicitly.
+	if err := a.applySettingsFromSignalsWithMode(a.lastMode()); err != nil {
 		a.notice.Set(err.Error())
 		a.log.Error("could not save settings", "error", err)
 		return

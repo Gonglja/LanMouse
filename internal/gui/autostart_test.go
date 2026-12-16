@@ -55,6 +55,38 @@ func TestRoleSwitchPersistsLastModeOnSave(t *testing.T) {
 	}
 }
 
+func TestRoleTabSwitchAutoSaveKeepsMode(t *testing.T) {
+	prev := currentUILang()
+	setUILang("en")
+	t.Cleanup(func() { setUILang(prev) })
+	file := filepath.Join(t.TempDir(), "settings.yaml")
+	a, err := New(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.setRole("client")
+	a.autoSave()
+	a.autoSave()
+	if got := a.lastMode(); got != "server" {
+		t.Fatalf("auto-save after switching the role tab persisted mode = %q, want server", got)
+	}
+	// Editing another setting while viewing the client tab still must not
+	// persist the viewed role, but the edit itself has to be saved.
+	a.port.Set("24999")
+	a.autoSave()
+	a.autoSave()
+	m, err := config.Open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Values.GetDefaulted(config.KeyCoreMode); got != "server" {
+		t.Fatalf("auto-save while viewing client persisted mode = %q, want server", got)
+	}
+	if got := m.Values.Get(config.KeyCorePort); got != "24999" {
+		t.Fatalf("auto-save did not persist the edited port = %q", got)
+	}
+}
+
 func TestAutoStartToggleSyncsSystemEntry(t *testing.T) {
 	calls := stubAutoStart(t)
 	file := filepath.Join(t.TempDir(), "settings.yaml")
