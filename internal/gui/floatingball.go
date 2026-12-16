@@ -462,7 +462,9 @@ func (a *App) rowPointer(name string, ev ui.PointerEvent, st *rowGesture) {
 // whether the swap happened.
 func (a *App) ballSwap(name string, dir int) bool {
 	a.ballMu.Lock()
-	order := a.orderedClients()
+	// Sort under the lock we already hold: orderedClients takes ballMu itself,
+	// so calling it here would deadlock the UI thread.
+	order := sortClientNames(a.connectedClients.Peek(), a.ballOrder)
 	at := -1
 	for i, n := range order {
 		if n == name {

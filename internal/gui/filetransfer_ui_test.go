@@ -2,8 +2,10 @@ package gui
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Gonglja/LanMouse/internal/config"
 	"github.com/Gonglja/LanMouse/internal/filetransfer"
@@ -343,6 +345,38 @@ func TestFileTransferPendingConfirmationUI(t *testing.T) {
 		if !strings.Contains(texts, want) {
 			t.Fatalf("pending transfer UI missing %q: %s", want, texts)
 		}
+	}
+}
+
+func TestBallSwapReordersWithoutDeadlock(t *testing.T) {
+	prev := currentUILang()
+	setUILang("en")
+	t.Cleanup(func() { setUILang(prev) })
+	settingsFile := filepath.Join(t.TempDir(), "settings.yaml")
+	a, err := New(settingsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.connectedClients.Set([]string{"laptop", "phone"})
+	done := make(chan bool, 1)
+	go func() { done <- a.ballSwap("laptop", 1) }()
+	select {
+	case ok := <-done:
+		if !ok {
+			t.Fatal("ballSwap returned false for a valid swap")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("ballSwap deadlocked while dragging a device row")
+	}
+	if got := a.connectedClients.Peek(); !slices.Equal(got, []string{"phone", "laptop"}) {
+		t.Fatalf("clients after swap = %v, want [phone laptop]", got)
+	}
+	m, err := config.Open(settingsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Values.Get(config.KeyCoreBallDeviceOrder); got != "phone,laptop" {
+		t.Fatalf("saved device order = %q, want %q", got, "phone,laptop")
 	}
 }
 
