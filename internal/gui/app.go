@@ -14,8 +14,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 	"github.com/Gonglja/LanMouse/app"
 	"github.com/Gonglja/LanMouse/internal/autostart"
 	"github.com/Gonglja/LanMouse/internal/config"
@@ -27,6 +25,8 @@ import (
 	"github.com/Gonglja/LanMouse/internal/updater"
 	"github.com/Gonglja/LanMouse/internal/version"
 	dc "github.com/Gonglja/LanMouse/serverconfig"
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 )
 
 const (
@@ -50,10 +50,10 @@ type snapshot struct {
 	connectAddr string
 	listenAddr  string
 	listenMode  string
-	clients   string
-	active    string
-	logs      string
-	transfers []fileclip.Progress
+	clients     string
+	active      string
+	logs        string
+	transfers   []fileclip.Progress
 }
 
 // App is the MyGo application state and the in-process Lan Mouse core controller.
@@ -84,7 +84,7 @@ type App struct {
 	langRev            *ui.Signal[int]
 	page               *ui.Signal[string]
 	advancedOpen       *ui.Signal[bool]
-	overviewMoreOpen  *ui.Signal[bool]
+	overviewMoreOpen   *ui.Signal[bool]
 	role               *ui.Signal[string]
 	mode               *ui.Signal[string]
 	computerName       *ui.Signal[string]
@@ -166,7 +166,6 @@ type App struct {
 	hotkeyApplied     *ui.Signal[string]
 	computers         *ui.Signal[[]string]
 	computerOptions   *ui.Signal[[]string]
-	unplacedOver      *ui.Signal[bool]
 	newComputer       *ui.Signal[string]
 	gridCols          *ui.Signal[int]
 	gridRows          *ui.Signal[int]
@@ -322,7 +321,6 @@ func (a *App) initSignals() {
 	a.hotkeyApplied = ui.NewSignal("")
 	a.computers = ui.NewSignalFunc([]string(nil), nil)
 	a.computerOptions = ui.NewSignalFunc([]string{""}, nil)
-	a.unplacedOver = ui.NewSignal(false)
 	a.newComputer = ui.NewSignal("")
 	a.gridCols = ui.NewSignal(5)
 	a.gridRows = ui.NewSignal(3)
@@ -1026,7 +1024,6 @@ func (a *App) addComputer() {
 		}
 	}
 	a.manager.Values.Set("computer_"+name+"/name", name)
-	_ = a.manager.Save()
 	a.newComputer.Set("")
 	a.rebuildComputers()
 	a.notice.Set(fmt.Sprintf(tr("Added computer %s."), name))
@@ -1058,7 +1055,6 @@ func (a *App) removeComputer(name string) {
 		a.monitors.Set(out)
 		a.manager.Values.SaveMonitors(out)
 	}
-	_ = a.manager.Save()
 	a.rebuildComputers()
 	a.notice.Set(fmt.Sprintf(tr("Removed computer %s."), name))
 }

@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
 	coreapp "github.com/Gonglja/LanMouse/app"
+	"github.com/egoist/mygo/ui"
 )
 
 func joined(tt *ui.Tester) string { return strings.Join(tt.Texts(), " | ") }
@@ -228,7 +228,7 @@ func TestConfigPagesShareSaveButton(t *testing.T) {
 			}
 		}
 	}
-	for _, page := range []string{"Computers", "Screen layout", "Hotkeys", "Server settings"} {
+	for _, page := range []string{"Computers", "Hotkeys", "Server settings"} {
 		if err := tt.Click(page); err != nil {
 			t.Fatalf("click %s: %v", page, err)
 		}

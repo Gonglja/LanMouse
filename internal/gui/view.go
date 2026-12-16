@@ -6,12 +6,12 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/egoist/mygo"
-	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
 	"github.com/Gonglja/LanMouse/internal/fileclip"
 	"github.com/Gonglja/LanMouse/internal/hotkey"
 	"github.com/Gonglja/LanMouse/internal/version"
+	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 var (
@@ -116,8 +116,6 @@ func (a *App) pageTitle(p string) string {
 		return tr("Overview")
 	case "computers":
 		return tr("Computers")
-	case "layout":
-		return tr("Screen layout")
 	case "hotkeys":
 		return tr("Hotkeys")
 	case "settings":
@@ -149,15 +147,13 @@ func (a *App) view() {
 	})
 	ui.Shortcut(ui.Cmd, ui.Key3, func() {
 		if a.isServer() {
-			a.page.Set("layout")
+			a.page.Set("hotkeys")
 		} else if a.isClient() {
 			a.page.Set("security")
 		}
 	})
 	ui.Shortcut(ui.Cmd, ui.Key4, func() {
-		if a.isServer() {
-			a.page.Set("hotkeys")
-		} else if a.isClient() {
+		if a.isClient() {
 			a.page.Set("logs")
 		}
 	})
@@ -176,7 +172,6 @@ func (a *App) workspace(role string) {
 					ui.Show(func() bool { return a.page.Get() == "overview" }, a.overviewView)
 					if role == "server" {
 						ui.Show(func() bool { return a.page.Get() == "computers" }, a.computersView)
-						ui.Show(func() bool { return a.page.Get() == "layout" }, a.layoutView)
 						ui.Show(func() bool { return a.page.Get() == "hotkeys" }, a.hotkeysView)
 					}
 					ui.Show(func() bool { return a.page.Get() == "settings" }, a.settingsView)
@@ -196,7 +191,6 @@ func (a *App) sidebar(role string) {
 				ui.SidebarSection(tr("Core"), nil, func() {
 					ui.SidebarItem("overview", nil, tr("Overview"))
 					ui.SidebarItem("computers", nil, tr("Computers"))
-					ui.SidebarItem("layout", nil, tr("Screen layout"))
 					ui.SidebarItem("hotkeys", nil, tr("Hotkeys"))
 				})
 				ui.SidebarSection(tr("Configuration"), nil, func() {
@@ -428,36 +422,6 @@ func (a *App) computersView() {
 			primaryAction(tr("Add computer"), nil, a.addComputer)
 		})
 	})
-	card(tr("Configured computers"), func() {
-		ui.Text(tr("The server computer is this computer's configured name. Client computers connect using their own configured name.")).Style(mutedStyle)
-		ui.Show(func() bool { return len(a.computers.Get()) == 0 }, func() {
-			ui.Text(tr("No computers configured yet. Add one above.")).Style(mutedStyle)
-		}, func() {
-			ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(8))).Children(func() {
-				ui.For(a.computers, func(name string) string { return name }, func(name string) {
-					ui.Row().Style(s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(10), s.Align(s.Center), s.Padding(10, 12), s.Radius(8), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border))).Children(func() {
-						ui.Column().Style(s.Of(s.Gap(2), s.Grow(1))).Children(func() {
-							ui.Text(name).Style(s.FontWeight(s.Bold))
-							ui.Show(func() bool { return strings.EqualFold(a.computerName.Get(), name) }, func() {
-								ui.Text(tr("This is the local server computer")).Style(smallStyle)
-							}, func() {
-								ui.Text(tr("Remote client computer")).Style(smallStyle)
-							})
-						})
-						ui.Show(func() bool { return strings.EqualFold(a.computerName.Get(), name) }, func() {
-							ui.Badge(tr("SERVER")).Style(s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText))
-						})
-						secondaryAction(tr("Set as server"), func() bool { return strings.EqualFold(a.computerName.Get(), name) }, func() { a.setServerComputer(name) })
-						dangerAction(tr("Remove"), func() { a.removeComputer(name) })
-					})
-				})
-			})
-		})
-	})
-	a.saveBar(a.saveSettings)
-}
-
-func (a *App) layoutView() {
 	card(tr("Monitor arrangement"), func() {
 		ui.Text(tr("Drag monitors freely to match their physical arrangement. Screens snap to nearby edges; touching edges with overlap create switch links. Resolutions scale proportionally and update automatically.")).Style(mutedStyle)
 		ui.Row().Style(rowWrapStyle).Children(func() {
@@ -477,10 +441,12 @@ func (a *App) layoutView() {
 			secondaryAction(tr("Reset zoom"), nil, a.resetLayoutZoom)
 			ui.Text(tr("Scroll to zoom · right-click a monitor to remove it.")).Style(s.Grow(1), smallStyle)
 		})
-		ui.Divider()
-		ui.Dynamic(a.unplacedComputers)
 	})
-	a.saveBar(a.applyLayoutToConfig)
+	card(tr("Configured computers"), func() {
+		ui.Text(tr("Drag an unplaced computer onto the arrangement above, or click Place. Right-click a monitor to remove it from the layout.")).Style(mutedStyle)
+		ui.Dynamic(a.computersList)
+	})
+	a.saveBar(a.saveComputersAndLayout)
 }
 
 func (a *App) hotkeysView() {

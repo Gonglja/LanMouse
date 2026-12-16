@@ -5,10 +5,10 @@ import (
 	"math"
 	"strings"
 
-	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
 	"github.com/Gonglja/LanMouse/internal/layout"
 	dc "github.com/Gonglja/LanMouse/serverconfig"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 const (
@@ -435,38 +435,72 @@ func (a *App) monitorCanvas() {
 	})
 }
 
-// unplacedComputers renders computers that have no monitor entry yet.
-func (a *App) unplacedComputers() {
+// saveComputersAndLayout persists settings and the computer list, then applies
+// the monitor layout to server.yaml and hot-updates a running server.
+func (a *App) saveComputersAndLayout() {
+	if len(a.monitors.Peek()) == 0 {
+		a.notice.Set(tr("No monitors are placed on the layout."))
+		return
+	}
+	if err := a.applySettingsFromSignals(); err != nil {
+		a.notice.Set(err.Error())
+		a.log.Error("could not save settings", "error", err)
+		return
+	}
+	a.applyLayoutToConfig()
+}
+
+// computersList renders every configured computer together with its layout
+// state. Unplaced rows can be dragged onto the canvas above or placed with the
+// Place button.
+func (a *App) computersList() {
+	names := a.computers.Get()
 	placed := map[string]bool{}
-	for _, mon := range a.monitors.Get() {
-		placed[strings.ToLower(mon.Name)] = true
-	}
-	var unplaced []string
-	for _, name := range a.computers.Get() {
-		if !placed[strings.ToLower(name)] {
-			unplaced = append(unplaced, name)
+	for _, m := range a.monitors.Get() {
+		if m.Name != "" {
+			placed[strings.ToLower(m.Name)] = true
 		}
 	}
-	ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Padding(12), s.Radius(8), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border))).Children(func() {
-		ui.Row().Style(s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8))).Children(func() {
-			ui.Text(tr("Unplaced computers")).Style(sectionStyle)
-			ui.Text(tr("Drag a card onto the canvas above, or click Place.")).Style(smallStyle)
-		})
-		if len(unplaced) == 0 {
-			ui.Text(tr("All computers are placed on the layout.")).Style(mutedStyle)
-			return
-		}
-		ui.Row().Style(s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(8), s.Wrap(true))).Children(func() {
-			for _, name := range unplaced {
-				name := name
-				ui.Row().
-					Style(s.Of(s.Padding(6, 10), s.Radius(8), s.Align(s.Center), s.Gap(6), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Cursor(s.CursorGrab))).
-					Drag(name).
-					Children(func() {
-						ui.Text(name).Style(s.FontWeight(s.Bold))
-						secondaryAction(tr("Place"), nil, func() { a.placeUnplacedComputer(name) })
-					})
+	local := a.computerName.Get()
+	if len(names) == 0 {
+		ui.Text(tr("No computers configured yet. Add one above.")).Style(mutedStyle)
+		return
+	}
+	ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(8))).Children(func() {
+		for _, name := range names {
+			name := name
+			isLocal := strings.EqualFold(local, name)
+			onLayout := placed[strings.ToLower(name)]
+			row := ui.Row().Style(s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(10), s.Align(s.Center), s.Padding(10, 12), s.Radius(8), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border)))
+			if !onLayout {
+				row = row.Style(s.Cursor(s.CursorGrab)).Drag(name)
 			}
-		})
+			row.Children(func() {
+				ui.Column().Style(s.Of(s.Gap(2), s.Grow(1))).Children(func() {
+					ui.Text(name).Style(s.FontWeight(s.Bold))
+					ui.Text(func() string {
+						role := tr("Remote client computer")
+						if isLocal {
+							role = tr("This is the local server computer")
+						}
+						state := tr("Not on the layout")
+						if onLayout {
+							state = tr("On the layout")
+						}
+						return role + " · " + state
+					}).Style(smallStyle)
+				})
+				if isLocal {
+					ui.Badge(tr("SERVER")).Style(s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText))
+				}
+				if onLayout {
+					secondaryAction(tr("Remove from layout"), nil, func() { a.removeMonitorFromLayout(name) })
+				} else {
+					secondaryAction(tr("Place"), nil, func() { a.placeUnplacedComputer(name) })
+				}
+				secondaryAction(tr("Set as server"), func() bool { return isLocal }, func() { a.setServerComputer(name) })
+				dangerAction(tr("Remove"), func() { a.removeComputer(name) })
+			})
+		}
 	})
 }

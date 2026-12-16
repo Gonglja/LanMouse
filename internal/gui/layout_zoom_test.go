@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/Gonglja/LanMouse/internal/layout"
+	"github.com/egoist/mygo/ui"
 )
 
 func TestLayoutZoomControlsAndWheel(t *testing.T) {
@@ -14,10 +14,10 @@ func TestLayoutZoomControlsAndWheel(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.setMonitors([]layout.Monitor{{Name: "local", X: 0, Y: 0, W: 1920, H: 1080}})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := ui.NewTester(a.view, 1000, 1200)
 	defer tt.Close()
-	if err := tt.Click("Screen layout"); err != nil {
-		t.Fatalf("open layout page: %v", err)
+	if err := tt.Click("Computers"); err != nil {
+		t.Fatalf("open computers page: %v", err)
 	}
 	tt.Advance(50 * time.Millisecond)
 	base := a.canvasScale
