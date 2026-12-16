@@ -239,10 +239,7 @@ func (a *App) roleTab(role, label string) {
 
 func (a *App) topBar() {
 	ui.Row().Style(topBarStyle).Children(func() {
-		ui.Column().Style(s.Of(s.Gap(2), s.Grow(1))).Children(func() {
-			ui.Text(func() string { return a.pageTitle(a.page.Get()) }).Style(titleStyle)
-			ui.Text(a.statusDetail).Style(mutedStyle).Style(s.SingleLine(true))
-		})
+		ui.Text(func() string { return a.pageTitle(a.page.Get()) }).Style(titleStyle).Style(s.Grow(1))
 		ui.Row().Style(statusPill).Children(func() {
 			ui.Box().Style(s.Of(s.Width(9), s.Height(9), s.Radius(5), s.Background(func() s.Color {
 				if a.running.Get() {
@@ -253,9 +250,9 @@ func (a *App) topBar() {
 			ui.Text(a.status).Style(s.Of(s.FontSize(12), s.FontWeight(s.Medium)))
 		})
 		ui.Show(func() bool { return a.isServer() }, func() {
-			primaryAction(tr("Start server"), func() bool { return a.running.Get() || a.busy.Load() }, func() { a.startFromUI("server") })
+			primaryAction(tr("Start"), func() bool { return a.running.Get() || a.busy.Load() }, func() { a.startFromUI("server") })
 		}, func() {
-			primaryAction(tr("Start client"), func() bool { return a.running.Get() || a.busy.Load() }, func() { a.startFromUI("client") })
+			primaryAction(tr("Start"), func() bool { return a.running.Get() || a.busy.Load() }, func() { a.startFromUI("client") })
 		})
 		secondaryAction(tr("Stop"), func() bool { return !a.running.Get() }, a.stopFromUI)
 	})
@@ -347,22 +344,6 @@ func (a *App) serverOverviewView() {
 		ui.Text(a.statusDetail).Style(s.TextColor(s.Palette.TextMuted))
 		ui.Divider()
 		ui.Form(func() {
-			ui.Field(tr("Local IP addresses"), func() {
-				ui.Text(func() string {
-					if ips := a.localIPsText.Get(); ips != "" {
-						return ips
-					}
-					return tr("No LAN IPv4 address found.")
-				}).Selectable().Style(smallStyle)
-			})
-			ui.Field(tr("Hostname"), func() {
-				ui.Text(func() string {
-					if h := a.hostnameText.Get(); h != "" {
-						return h
-					}
-					return "—"
-				}).Selectable()
-			})
 			ui.Field(tr("Computer name"), func() {
 				ui.Text(func() string {
 					if n := strings.TrimSpace(a.computerName.Get()); n != "" {
@@ -370,6 +351,23 @@ func (a *App) serverOverviewView() {
 					}
 					return "—"
 				}).Selectable()
+			})
+			ui.Field(tr("Connected clients"), func() { ui.Text(a.clientsText) })
+			ui.Field(tr("Active computer"), func() { ui.Text(a.activeText) })
+		})
+		ui.Show(func() bool { return a.notice.Get() != "" }, func() {
+			ui.Text(a.notice).Style(smallStyle)
+		})
+	})
+	card(tr("Network"), func() {
+		ui.Form(func() {
+			ui.Field(tr("Local IP addresses"), func() {
+				ui.Text(func() string {
+					if ips := a.localIPsText.Get(); ips != "" {
+						return ips
+					}
+					return tr("No LAN IPv4 address found.")
+				}).Selectable().Style(smallStyle)
 			})
 			ui.Field(tr("Listen address"), func() {
 				ui.Column().Style(s.Of(s.Gap(2))).Children(func() {
@@ -379,13 +377,21 @@ func (a *App) serverOverviewView() {
 					})
 				})
 			})
-			ui.Field(tr("Connected clients"), func() { ui.Text(a.clientsText) })
-			ui.Field(tr("Active computer"), func() { ui.Text(a.activeText) })
-			ui.Field(tr("Settings file"), func() { ui.Text(a.SettingsFile()).Selectable().Style(smallStyle) })
-			ui.Field(tr("Server config"), func() { ui.Text(a.serverConfigPath).Selectable().Style(smallStyle) })
 		})
-		ui.Show(func() bool { return a.notice.Get() != "" }, func() {
-			ui.Text(a.notice).Style(smallStyle)
+		ui.Divider()
+		ui.Collapsible(tr("More info"), a.overviewMoreOpen, func() {
+			ui.Form(func() {
+				ui.Field(tr("Hostname"), func() {
+					ui.Text(func() string {
+						if h := a.hostnameText.Get(); h != "" {
+							return h
+						}
+						return "—"
+					}).Selectable()
+				})
+				ui.Field(tr("Settings file"), func() { ui.Text(a.SettingsFile()).Selectable().Style(smallStyle) })
+				ui.Field(tr("Server config"), func() { ui.Text(a.serverConfigPath).Selectable().Style(smallStyle) })
+			})
 		})
 	})
 }

@@ -7,7 +7,10 @@ func TestTranslations(t *testing.T) {
 	t.Cleanup(func() { setUILang(prev) })
 
 	setUILang("zh-Hans")
-	if got := tr("Start server"); got != "启动服务器" {
+	if got := tr("Start"); got != "启动" {
+		t.Fatalf("zh translation = %q", got)
+	}
+	if got := tr("More info"); got != "更多信息" {
 		t.Fatalf("zh translation = %q", got)
 	}
 	if got := tr("Screen layout"); got != "屏幕布局" {
@@ -18,7 +21,7 @@ func TestTranslations(t *testing.T) {
 	}
 
 	setUILang("en")
-	if got := tr("Start server"); got != "Start server" {
+	if got := tr("Start"); got != "Start" {
 		t.Fatalf("en translation = %q", got)
 	}
 }

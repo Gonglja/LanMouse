@@ -82,6 +82,7 @@ type App struct {
 	langRev            *ui.Signal[int]
 	page               *ui.Signal[string]
 	advancedOpen       *ui.Signal[bool]
+	overviewMoreOpen  *ui.Signal[bool]
 	role               *ui.Signal[string]
 	mode               *ui.Signal[string]
 	computerName       *ui.Signal[string]
@@ -233,6 +234,7 @@ func New(settingsFile string) (*App, error) {
 func (a *App) initSignals() {
 	a.page = ui.NewSignal("overview")
 	a.advancedOpen = ui.NewSignal(false)
+	a.overviewMoreOpen = ui.NewSignal(false)
 	a.role = ui.NewSignal("server")
 	a.lang = ui.NewSignal(normalizeLang(mygo.App.Locale()))
 	a.langRev = ui.NewSignal(0)

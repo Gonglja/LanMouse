@@ -52,7 +52,7 @@ func TestRoleTabSeparation(t *testing.T) {
 	}
 	tt := ui.NewTester(a.view, 1100, 760)
 	serverTexts := joined(tt)
-	if !strings.Contains(serverTexts, "Core status") || !strings.Contains(serverTexts, "Start server") {
+	if !strings.Contains(serverTexts, "Core status") || !strings.Contains(serverTexts, "Start") {
 		t.Fatalf("default server view not shown: %s", serverTexts)
 	}
 	if strings.Contains(serverTexts, "Client & network") || strings.Contains(serverTexts, "Client settings") {
@@ -62,7 +62,7 @@ func TestRoleTabSeparation(t *testing.T) {
 		t.Fatalf("click client tab: %v", err)
 	}
 	clientTexts := joined(tt)
-	if !strings.Contains(clientTexts, "Connection status") || !strings.Contains(clientTexts, "Start client") {
+	if !strings.Contains(clientTexts, "Connection status") || !strings.Contains(clientTexts, "Start") {
 		t.Fatalf("client view not shown: %s", clientTexts)
 	}
 	if strings.Contains(clientTexts, "Connected clients") || strings.Contains(clientTexts, "Server settings") || strings.Contains(clientTexts, "Server & network") {
@@ -89,7 +89,7 @@ func TestRoleTabSeparation(t *testing.T) {
 		t.Fatalf("click server tab: %v", err)
 	}
 	serverAgain := joined(tt)
-	if !strings.Contains(serverAgain, "Core status") || !strings.Contains(serverAgain, "Start server") {
+	if !strings.Contains(serverAgain, "Core status") || !strings.Contains(serverAgain, "Start") {
 		t.Fatalf("server view not restored: %s", serverAgain)
 	}
 	if err := tt.Click("Server settings"); err != nil {
@@ -102,5 +102,32 @@ func TestRoleTabSeparation(t *testing.T) {
 	ss = joined(tt)
 	if !strings.Contains(ss, "Protocol") || strings.Contains(ss, "Horizontal scroll scale") {
 		t.Fatalf("server advanced settings content wrong: %s", ss)
+	}
+}
+
+func TestServerOverviewHidesDetailPathsByDefault(t *testing.T) {
+	prev := currentUILang()
+	setUILang("en")
+	t.Cleanup(func() { setUILang(prev) })
+	a, err := New(t.TempDir() + "/settings.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tt := ui.NewTester(a.view, 1100, 760)
+	texts := joined(tt)
+	if !strings.Contains(texts, "Core status") || !strings.Contains(texts, "Network") {
+		t.Fatalf("server overview cards missing: %s", texts)
+	}
+	if strings.Contains(texts, "Settings file") {
+		t.Fatalf("overview should hide settings file by default: %s", texts)
+	}
+	if !strings.Contains(texts, "More info") {
+		t.Fatalf("overview more info trigger missing: %s", texts)
+	}
+	if err := tt.Click("More info"); err != nil {
+		t.Fatalf("expand more info: %v", err)
+	}
+	if !strings.Contains(joined(tt), "Settings file") {
+		t.Fatalf("expanded overview missing settings file: %s", joined(tt))
 	}
 }

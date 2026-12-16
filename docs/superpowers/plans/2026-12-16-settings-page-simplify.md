@@ -21,3 +21,12 @@
 
 - [ ] 更新 `internal/gui/role_test.go`：常用项可见、高级项默认隐藏，展开后内容正确。
 - [ ] 运行 `go test ./...` 与 `go build ./...`。
+
+---
+
+### Task 4: 顶栏与服务器概览优化
+
+- [ ] `topBar`：移除副标题；启动按钮统一使用 `Start`。
+- [ ] `serverOverviewView`：拆分为「核心状态」+「网络」两张卡片，「更多信息」折叠区收纳主机名/设置文件/服务器配置。
+- [ ] i18n：新增 `Start`、`More info`。
+- [ ] 更新 `role_test.go` / `i18n_test.go` 并运行全部测试与构建。
