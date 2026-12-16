@@ -751,6 +751,7 @@ func (a *App) settingsFingerprint() string {
 		a.protocolName.Peek(), a.logLevel.Peek(), a.certPath.Peek(), a.keySize.Peek(),
 		a.clipboardSize.Peek(), a.fileTransferLimit.Peek(), a.switchDelay.Peek(),
 		a.doubleTap.Peek(), a.gridWidth.Peek(), a.gridHeight.Peek(),
+		a.xScale.Peek(), a.yScale.Peek(),
 		a.enterCommand.Peek(), a.exitCommand.Peek(),
 		boolString(a.tlsEnabled.Peek()), boolString(a.quicEnabled.Peek()),
 		boolString(a.checkPeers.Peek()), boolString(a.clipboardOn.Peek()),
