@@ -3,9 +3,12 @@ package gui
 import (
 	"fmt"
 	"math"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/Gonglja/LanMouse/internal/config"
 	"github.com/Gonglja/LanMouse/internal/filetransfer"
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -13,11 +16,15 @@ import (
 )
 
 const (
-	ballWindowWidth = 140
-	ballRowHeight   = 32
-	ballRowGap      = 5
-	ballMsgHeight   = 13
-	ballMargin      = 20
+	ballWindowWidth  = 200
+	ballHeaderHeight = 20
+	ballRowHeight    = 32
+	ballRowGap       = 5
+	ballMsgHeight    = 13
+	ballMargin       = 20
+	ballCardPadding  = 6
+	ballDoubleClick  = 450 * time.Millisecond
+	ballDragSlop     = 5
 )
 
 // floatingBallState tracks the transient send message shown under the
@@ -29,9 +36,13 @@ type floatingBallState struct {
 }
 
 var (
-	deviceRowIdleStyle = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Radius(8), s.Background(s.Palette.Surface),
-		s.BorderWidth(1), s.BorderColor(s.Palette.Border))
-	deviceRowActiveStyle = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Radius(8), s.Background(s.Palette.SurfaceHover),
+	// deviceRowIdleStyle sizes the placeholder row to one fixed row height;
+	// Height(Fill) here would stretch it across the whole window below the
+	// status header in the empty state. The translucent background reads as
+	// glass over the acrylic backdrop.
+	deviceRowIdleStyle = s.Of(s.Width(s.Fill), s.Height(float32(ballRowHeight)), s.Radius(8), s.Background(s.Palette.Background.Alpha(0.30)),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Align(s.Center))
+	deviceRowActiveStyle = s.Of(s.Width(s.Fill), s.Height(float32(ballRowHeight)), s.Radius(8), s.Background(s.Palette.SurfaceHover),
 		s.BorderWidth(1), s.BorderColor(s.Palette.Accent))
 )
 
@@ -70,17 +81,121 @@ func countActiveTransfers(transfers []filetransfer.Progress) int {
 	return n
 }
 
-// ballWindowHeight returns the height of the floating list with rows device
-// rows and the optional message line below.
+// ballWindowHeight returns the height of the frosted card: its padding, the
+// status header, rows device rows and the optional message line below.
 func ballWindowHeight(rows int, withMsg bool) int {
 	if rows < 1 {
 		rows = 1
 	}
-	h := rows*ballRowHeight + (rows-1)*ballRowGap
+	h := ballCardPadding*2 + ballHeaderHeight + ballRowGap + rows*ballRowHeight + (rows-1)*ballRowGap
 	if withMsg {
 		h += ballRowGap + ballMsgHeight
 	}
 	return h
+}
+
+// sortClientNames orders clients by the user's saved order; devices not
+// seen before are appended alphabetically at the end.
+func sortClientNames(clients, order []string) []string {
+	pos := map[string]int{}
+	for i, n := range order {
+		pos[n] = i
+	}
+	out := append([]string(nil), clients...)
+	sort.SliceStable(out, func(i, j int) bool {
+		pi, oki := pos[out[i]]
+		pj, okj := pos[out[j]]
+		switch {
+		case oki && okj:
+			return pi < pj
+		case oki:
+			return true
+		case okj:
+			return false
+		}
+		return out[i] < out[j]
+	})
+	return out
+}
+
+// orderedClients returns the connected clients in the user's saved order.
+func (a *App) orderedClients() []string {
+	a.ballMu.Lock()
+	defer a.ballMu.Unlock()
+	return sortClientNames(a.connectedClients.Peek(), a.ballOrder)
+}
+
+// ballToggleSelect flips name's membership in the batch selection set.
+func (a *App) ballToggleSelect(name string) {
+	a.ballMu.Lock()
+	if a.ballSel == nil {
+		a.ballSel = map[string]bool{}
+	}
+	if a.ballSel[name] {
+		delete(a.ballSel, name)
+	} else {
+		a.ballSel[name] = true
+	}
+	a.ballMu.Unlock()
+	a.ballSelRev.Set(a.ballSelRev.Peek() + 1)
+}
+
+// ballSelection returns a copy of the current selection set; reading the
+// revision signal first makes callers reactive to selection changes.
+func (a *App) ballSelection() map[string]bool {
+	a.ballSelRev.Get()
+	a.ballMu.Lock()
+	defer a.ballMu.Unlock()
+	out := make(map[string]bool, len(a.ballSel))
+	for n := range a.ballSel {
+		out[n] = true
+	}
+	return out
+}
+
+// ballRowSelected reports whether a device row is in the batch selection.
+func (a *App) ballRowSelected(name string) bool {
+	return a.ballSelection()[name]
+}
+
+// ballSelectedOrdered returns the selected device names in display order.
+func (a *App) ballSelectedOrdered() []string {
+	sel := a.ballSelection()
+	if len(sel) == 0 {
+		return nil
+	}
+	var out []string
+	for _, n := range a.orderedClients() {
+		if sel[n] {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// ballTargets returns the devices a send should go to: the selection plus
+// the row the gesture started on, deduplicated in display order.
+func (a *App) ballTargets(name string) []string {
+	seen := map[string]bool{tr("Server"): true}
+	var out []string
+	add := func(n string) {
+		if n == "" || seen[n] {
+			return
+		}
+		seen[n] = true
+		out = append(out, n)
+	}
+	if a.isClient() {
+		return []string{""}
+	}
+	for _, n := range a.ballSelectedOrdered() {
+		add(n)
+	}
+	add(name)
+	if len(out) == 0 {
+		return []string{name}
+	}
+	return out
 }
 
 // deviceProgress returns the share of the active transfer that targets name,
@@ -146,7 +261,15 @@ func (a *App) syncFloatingBall() {
 		DisableMaximize:   true,
 		DisableFullScreen: true,
 		DisableShadow:     true,
-		Content:           ui.View(a.floatingBallView),
+		// Frosted glass: on Windows 11 the acrylic backdrop blurs the
+		// desktop behind the window; the translucent card below completes
+		// the look and stays readable where backdrops are unavailable.
+		// CornerRadius makes DWM clip the window and its backdrop to a
+		// rounded shape, so the area outside the corners is truly
+		// transparent instead of showing square acrylic.
+		Vibrancy:     mygo.VibrancyGlass,
+		CornerRadius: 14,
+		Content:      ui.View(a.floatingBallView),
 	})
 	a.ballMu.Lock()
 	a.ballWin = w
@@ -228,30 +351,181 @@ func (a *App) showBallMsg(msg string, delay time.Duration) {
 	})
 }
 
-// ballSend sends files to one device and shows the result briefly.
-func (a *App) ballSend(name string, files []string, send func([]string) error) {
-	msg := fmt.Sprintf(tr("Sending %d item(s) to %s"), len(files), name)
-	if err := send(files); err != nil {
-		a.log.Warn("file drop rejected", "error", err)
-		msg = err.Error()
+// ballSendMulti sends files to several devices at once and reports the
+// outcome in one message line. An empty name means the server (client role).
+func (a *App) ballSendMulti(names []string, files []string) {
+	if len(names) == 0 {
+		return
+	}
+	var ok []string
+	var fails []string
+	for _, n := range names {
+		var err error
+		if a.isClient() {
+			err = a.sendFiles(files)
+		} else {
+			err = a.sendFilesTo(files, n)
+		}
+		if err != nil {
+			fails = append(fails, n+": "+err.Error())
+			a.log.Warn("batch send failed", "device", n, "error", err)
+			continue
+		}
+		if n != "" {
+			ok = append(ok, n)
+		}
+	}
+	var msg string
+	switch {
+	case len(fails) > 0:
+		msg = strings.Join(fails, " · ")
+	case a.isClient():
+		msg = fmt.Sprintf(tr("Sent %d item(s)"), len(files))
+	case len(ok) == 1:
+		msg = fmt.Sprintf(tr("Sending %d item(s) to %s"), len(files), ok[0])
+	default:
+		msg = fmt.Sprintf(tr("Sending %d item(s) to %d devices"), len(files), len(ok))
 	}
 	a.showBallMsg(msg, 2500*time.Millisecond)
 }
 
-// deviceRow renders one connected device as a drag-and-drop target. While a
-// transfer to it runs, a translucent accent fill sweeps across the row behind
-// the name like a highlighter, with the percentage at the right.
+// rowGesture is the per-row pointer state for drag-to-reorder, selection
+// and the manual double click.
+type rowGesture struct {
+	mu       sync.Mutex
+	pressed  bool
+	dragging bool
+	windowY  float32
+	lastTap  time.Time
+}
+
+// rowPointer handles the gestures of one device row: a drag reorders the
+// rows live, a double click sends to the selection plus this row, and a
+// plain click toggles the row's membership in the batch selection.
+func (a *App) rowPointer(name string, ev ui.PointerEvent, st *rowGesture) {
+	switch ev.Kind {
+	case ui.PointerPress:
+		st.mu.Lock()
+		now := time.Now()
+		dbl := now.Sub(st.lastTap) < ballDoubleClick
+		st.lastTap = now
+		st.pressed = true
+		st.dragging = false
+		st.windowY = ev.Window.Y
+		st.mu.Unlock()
+		if dbl {
+			a.ballSelectAndSend(name)
+		} else if !a.isClient() {
+			a.ballToggleSelect(name)
+		}
+	case ui.PointerMove:
+		st.mu.Lock()
+		pressed, dragging, y0 := st.pressed, st.dragging, st.windowY
+		st.mu.Unlock()
+		if !pressed || a.isClient() {
+			return
+		}
+		dy := ev.Window.Y - y0
+		if !dragging {
+			if math.Abs(float64(dy)) < ballDragSlop {
+				return
+			}
+			st.mu.Lock()
+			st.dragging = true
+			st.mu.Unlock()
+		}
+		step := float32(ballRowHeight + ballRowGap)
+		for dy >= step/2 {
+			if !a.ballSwap(name, 1) {
+				break
+			}
+			dy -= step
+		}
+		for dy <= -step/2 {
+			if !a.ballSwap(name, -1) {
+				break
+			}
+			dy += step
+		}
+		st.mu.Lock()
+		st.windowY = ev.Window.Y - dy
+		st.mu.Unlock()
+	case ui.PointerRelease, ui.PointerCancel:
+		st.mu.Lock()
+		st.pressed = false
+		st.dragging = false
+		st.mu.Unlock()
+	}
+}
+
+// ballSwap moves name one row down (+1) or up (-1) in the order; it reports
+// whether the swap happened.
+func (a *App) ballSwap(name string, dir int) bool {
+	a.ballMu.Lock()
+	order := a.orderedClients()
+	at := -1
+	for i, n := range order {
+		if n == name {
+			at = i
+			break
+		}
+	}
+	to := at + dir
+	if at < 0 || to < 0 || to >= len(order) {
+		a.ballMu.Unlock()
+		return false
+	}
+	order[at], order[to] = order[to], order[at]
+	a.ballOrder = order
+	values := a.manager.Values
+	values.Set(config.KeyCoreBallDeviceOrder, strings.Join(order, ","))
+	saveErr := a.manager.Save()
+	a.ballMu.Unlock()
+	if saveErr != nil {
+		a.log.Warn("could not save device order", "error", saveErr)
+	}
+	a.connectedClients.Set(order)
+	return true
+}
+
+// ballMove is ballSwap kept for API clarity at call sites that nudge a row.
+func (a *App) ballMove(name string, dir int) { a.ballSwap(name, dir) }
+
+// ballSelectAndSend opens the file dialog and sends the chosen files to the
+// batch selection plus the row that was double-clicked.
+func (a *App) ballSelectAndSend(name string) {
+	targets := a.ballTargets(name)
+	a.runOnBallWindow(func() {})
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Parent:   a.currentWindow(),
+			Title:    tr("Choose files to send"),
+			Multiple: true,
+		})
+		if err != nil || len(paths) == 0 {
+			return
+		}
+		a.showBallMsg(fmt.Sprintf(tr("Sending %d item(s)"), len(paths)), 1500*time.Millisecond)
+		a.ballSendMulti(targets, paths)
+	}()
+}
+
+// deviceRow renders one connected device as a drag-and-drop target with
+// three gestures: drag vertically to reorder, click to toggle batch
+// selection, double click to open the file dialog. While a transfer to it
+// runs, a translucent accent fill sweeps across the row behind the name.
 func (a *App) deviceRow(name string, send func([]string) error) ui.Element {
 	over := ui.NewSignal(false)
+	gesture := &rowGesture{}
 	return ui.ZStack().Style(s.Of(s.Width(s.Fill), s.Height(ballRowHeight), s.Justify(s.Start), s.Align(s.Center))).
-		DragWindow().OnWindowDoubleClick(func() { a.chooseBallFiles(name) }).
+		OnPointer(func(ev ui.PointerEvent) { a.rowPointer(name, ev, gesture) }).
 		OnFileDragOver(func(v bool) {
 			over.Set(v)
 		}).OnFileDrop(func(files []string) {
 		over.Set(false)
-		a.ballSend(name, files, send)
+		a.ballSendMulti(a.ballTargets(name), files)
 	}).Children(func() {
-		ui.Row().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Radius(8), s.Background(s.Palette.Surface)))
+		ui.Row().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Radius(8), s.Background(s.Palette.Background.Alpha(0.30))))
 		// Highlighter fill: sweeps left to right with the transfer.
 		ui.Row().Style(s.Dynamic(func() s.Attr {
 			percent := a.deviceProgress(name, a.activeTransfers.Get())
@@ -265,14 +539,31 @@ func (a *App) deviceRow(name string, send func([]string) error) ui.Element {
 				s.Background(s.Palette.Accent.Alpha(0.32)))
 		}))
 		ui.Row().Style(s.Dynamic(func() s.Attr {
+			base := s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Direction(s.Horizontal), s.Gap(5),
+				s.Align(s.Center), s.Padding(0, 8), s.Radius(8), s.BorderWidth(1))
 			if over.Get() {
-				return s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Direction(s.Horizontal), s.Gap(5),
-					s.Align(s.Center), s.Padding(0, 8), s.Radius(8), s.BorderWidth(1), s.BorderColor(s.Palette.Accent))
+				return s.Of(base, s.BorderColor(s.Palette.Accent))
 			}
-			return s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Direction(s.Horizontal), s.Gap(5),
-				s.Align(s.Center), s.Padding(0, 8), s.Radius(8), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+			if a.ballRowSelected(name) {
+				return s.Of(base, s.BorderColor(s.Palette.Accent.Alpha(0.45)), s.Background(s.Palette.Accent.Alpha(0.10)))
+			}
+			return s.Of(base, s.BorderColor(s.Palette.Border))
 		})).Children(func() {
-			ui.Text("●").Style(s.Of(s.FontSize(7), s.TextColor(s.Palette.Accent)))
+			// Batch-selection check box; the whole row toggles on click.
+			ui.Box().Style(s.Dynamic(func() s.Attr {
+				base := s.Of(s.Width(13), s.Height(13), s.Radius(4), s.NoShrink(true), s.BorderWidth(1),
+					s.Align(s.Center), s.Justify(s.Center))
+				if a.ballRowSelected(name) {
+					return s.Of(base, s.Background(s.Palette.Accent), s.BorderColor(s.Palette.Accent))
+				}
+				return s.Of(base, s.Background(s.Palette.Background), s.BorderColor(s.Palette.BorderStrong))
+			})).Children(func() {
+				ui.Show(func() bool { return a.ballRowSelected(name) }, func() {
+					ui.Text("✓").Style(s.Of(s.FontSize(9), s.FontWeight(s.Bold), s.TextColor(s.Palette.AccentText)))
+				})
+			})
+			// Online status dot.
+			ui.Box().Style(s.Of(s.Width(6), s.Height(6), s.Radius(3), s.NoShrink(true), s.Background(s.Palette.Success)))
 			ui.Text(name).Style(s.Of(s.FontSize(12), s.FontWeight(s.Medium), s.Grow(1))).Style(s.SingleLine(true))
 			ui.Show(func() bool { return over.Get() }, func() {
 				ui.Text(tr("Drop here")).Style(smallStyle)
@@ -299,6 +590,7 @@ func (a *App) deviceRow(name string, send func([]string) error) ui.Element {
 // disconnected state.
 func (a *App) devicePlaceholderRow(name, hint string) ui.Element {
 	return ui.Row().Style(deviceRowIdleStyle).Children(func() {
+		ui.Box().Style(s.Of(s.Width(6), s.Height(6), s.Radius(3), s.NoShrink(true), s.Margin(0, 2), s.Background(s.Palette.TextMuted)))
 		ui.Text(name).Style(s.Of(s.FontSize(12), s.FontWeight(s.Medium), s.Grow(1), s.TextColor(s.Palette.TextMuted))).Style(s.SingleLine(true))
 		if hint != "" {
 			ui.Text(hint).Style(smallStyle).Style(s.SingleLine(true))
@@ -306,15 +598,44 @@ func (a *App) devicePlaceholderRow(name, hint string) ui.Element {
 	})
 }
 
-// floatingBallView renders the connected devices as floating drop targets.
+// floatingBallView renders the connected devices as floating drop targets
+// under a compact status header: a green dot, the device count, and the
+// batch selection count while any rows are checked.
 func (a *App) floatingBallView() {
-	// The window never takes focus, so keep the accent color active.
-	ui.Current().SetThemes(appLightTheme(), appDarkTheme())
+	// Follow the main window's appearance mode and accent.
+	a.applyBallTheme()
 	// The root element paints the theme background by default; keep the
 	// window clear so only the device rows are visible.
 	ui.Current().Root().Style(s.Background(s.Transparent))
-	ui.Column().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Transparent), s.Justify(s.End), s.Gap(ballRowGap), s.Cursor(s.CursorGrab))).
+	ui.Column().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Surface.Alpha(0.60)), s.Radius(8), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Padding(ballCardPadding), s.Justify(s.End), s.Gap(ballRowGap), s.Cursor(s.CursorGrab))).
 		DragWindow().OnWindowDoubleClick(func() {}).Children(func() {
+		// Status header. It also carries the window drag handle.
+		ui.Row().Style(s.Of(s.Width(s.Fill), s.Height(ballHeaderHeight), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6), s.Padding(0, 4))).Children(func() {
+			ui.Box().Style(s.Of(s.Width(7), s.Height(7), s.Radius(4), s.Background(func() s.Color {
+				if a.isClient() {
+					if a.serverOnline.Get() {
+						return s.Palette.Success
+					}
+					return s.Palette.TextMuted
+				}
+				if len(a.connectedClients.Get()) > 0 {
+					return s.Palette.Success
+				}
+				return s.Palette.TextMuted
+			})))
+			ui.Text(tr("Devices")).Style(s.Of(s.FontSize(11), s.FontWeight(s.Semibold)))
+			ui.Text(func() string {
+				sel := a.ballSelection()
+				if !a.isClient() && len(sel) > 0 {
+					return fmt.Sprintf(tr("%d selected"), len(sel))
+				}
+				if a.isClient() {
+					return tr("server")
+				}
+				return fmt.Sprintf(tr("%d online"), len(a.connectedClients.Get()))
+			}).Style(smallStyle)
+			ui.Spacer()
+		})
 		if a.isClient() {
 			ui.Show(func() bool { return a.serverOnline.Get() }, func() {
 				a.deviceRow(tr("Server"), a.sendFiles)
@@ -337,33 +658,6 @@ func (a *App) floatingBallView() {
 			ui.Text(a.ballMsg.Get()).Style(smallStyle).Style(s.SingleLine(true))
 		})
 	})
-}
-
-// ballSendFor returns the send function for a device name.
-func (a *App) ballSendFor(name string) func([]string) error {
-	if a.isClient() {
-		return a.sendFiles
-	}
-	return func(files []string) error { return a.sendFilesTo(files, name) }
-}
-
-// chooseBallFiles opens the system file dialog and sends the selected files
-// to the device that was double-clicked.
-func (a *App) chooseBallFiles(name string) {
-	if name == "" {
-		return
-	}
-	go func() {
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-			Parent:   a.currentWindow(),
-			Title:    tr("Choose files to send"),
-			Multiple: true,
-		})
-		if err != nil || len(paths) == 0 {
-			return
-		}
-		a.ballSend(name, paths, a.ballSendFor(name))
-	}()
 }
 
 // startFloatingBall is called by Run once the app is ready.

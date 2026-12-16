@@ -1,8 +1,10 @@
 package gui
 
 import (
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	coreapp "github.com/Gonglja/LanMouse/app"
 	"github.com/egoist/mygo/ui"
@@ -69,7 +71,7 @@ func TestRoleTabSeparation(t *testing.T) {
 	if strings.Contains(clientTexts, "Connected clients") || strings.Contains(clientTexts, "Server settings") || strings.Contains(clientTexts, "Server & network") {
 		t.Fatalf("client view shows server content: %s", clientTexts)
 	}
-	if err := tt.Click("Client settings"); err != nil {
+	if err := tt.Click("Settings"); err != nil {
 		t.Fatalf("click client settings: %v", err)
 	}
 	cs := joined(tt)
@@ -89,7 +91,7 @@ func TestRoleTabSeparation(t *testing.T) {
 	if !strings.Contains(serverAgain, "Core status") || !strings.Contains(serverAgain, "Start") {
 		t.Fatalf("server view not restored: %s", serverAgain)
 	}
-	if err := tt.Click("Server settings"); err != nil {
+	if err := tt.Click("Settings"); err != nil {
 		t.Fatalf("click server settings: %v", err)
 	}
 	ss := joined(tt)
@@ -104,7 +106,7 @@ func TestRoleTabSeparation(t *testing.T) {
 	}
 }
 
-func TestServerOverviewHidesDetailPathsByDefault(t *testing.T) {
+func TestServerOverviewShowsPathsDirectly(t *testing.T) {
 	prev := currentUILang()
 	setUILang("en")
 	t.Cleanup(func() { setUILang(prev) })
@@ -117,17 +119,16 @@ func TestServerOverviewHidesDetailPathsByDefault(t *testing.T) {
 	if !strings.Contains(texts, "Core status") || !strings.Contains(texts, "Network") {
 		t.Fatalf("server overview cards missing: %s", texts)
 	}
-	if strings.Contains(texts, "Settings file") {
-		t.Fatalf("overview should hide settings file by default: %s", texts)
+	// The redesigned overview shows the file paths directly, each with an
+	// Open shortcut, instead of hiding them behind a collapsible section.
+	if !strings.Contains(texts, "Settings file") || !strings.Contains(texts, "Server config") {
+		t.Fatalf("overview should show file paths directly: %s", texts)
 	}
-	if !strings.Contains(texts, "More info") {
-		t.Fatalf("overview more info trigger missing: %s", texts)
+	if !strings.Contains(texts, "Open") {
+		t.Fatalf("overview paths should offer an Open shortcut: %s", texts)
 	}
-	if err := tt.Click("More info"); err != nil {
-		t.Fatalf("expand more info: %v", err)
-	}
-	if !strings.Contains(joined(tt), "Settings file") {
-		t.Fatalf("expanded overview missing settings file: %s", joined(tt))
+	if strings.Contains(texts, "More info") {
+		t.Fatalf("overview should no longer use a More info collapsible: %s", texts)
 	}
 }
 
@@ -205,38 +206,41 @@ func TestOverviewFollowsSelectedRole(t *testing.T) {
 	a.stopCore()
 }
 
-func TestConfigPagesShareSaveButton(t *testing.T) {
+func TestSettingsAutoSaveOnChange(t *testing.T) {
 	prev := currentUILang()
 	setUILang("en")
 	t.Cleanup(func() { setUILang(prev) })
-	a, err := New(t.TempDir() + "/settings.yaml")
+	settingsFile := t.TempDir() + "/settings.yaml"
+	a, err := New(settingsFile)
 	if err != nil {
 		t.Fatal(err)
 	}
 	tt := ui.NewTester(a.view, 1100, 1200)
-	check := func(page string) {
-		t.Helper()
-		texts := joined(tt)
-		if !strings.Contains(texts, "Save settings") {
-			t.Fatalf("%s missing unified save button: %s", page, texts)
+	// The unified save button is gone: changes save themselves.
+	if strings.Contains(joined(tt), "Save settings") {
+		t.Fatalf("config pages should not show a save button anymore: %s", joined(tt))
+	}
+	// The hotkey editor keeps an explicit submit of its own.
+	if err := tt.Click("Hotkeys"); err != nil {
+		t.Fatalf("click Hotkeys: %v", err)
+	}
+	if !strings.Contains(joined(tt), "Save hotkey") {
+		t.Fatalf("hotkey editor should keep its own submit button: %s", joined(tt))
+	}
+	// Change a signal and let the poll-driven auto-save persist it without
+	// pressing anything.
+	a.computerName.Set("renamed-box")
+	a.autoSave()
+	a.autoSave()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		data, err := os.ReadFile(settingsFile)
+		if err == nil && strings.Contains(string(data), "renamed-box") {
+			break
 		}
-		for _, old := range []string{"Apply layout", "Apply language", "Save hotkey"} {
-			if strings.Contains(texts, old) {
-				t.Fatalf("%s still shows old button %q: %s", page, old, texts)
-			}
+		if time.Now().After(deadline) {
+			t.Fatalf("edited computer name was never saved: %s", string(data))
 		}
+		time.Sleep(50 * time.Millisecond)
 	}
-	for _, page := range []string{"Computers", "Hotkeys", "Server settings"} {
-		if err := tt.Click(page); err != nil {
-			t.Fatalf("click %s: %v", page, err)
-		}
-		check(page)
-	}
-	if err := tt.Click("Client"); err != nil {
-		t.Fatalf("click Client tab: %v", err)
-	}
-	if err := tt.Click("Client settings"); err != nil {
-		t.Fatalf("click Client settings: %v", err)
-	}
-	check("Client settings")
 }

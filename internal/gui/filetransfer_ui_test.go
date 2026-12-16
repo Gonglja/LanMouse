@@ -209,16 +209,18 @@ func TestFloatingBallViewWithoutConnectedClients(t *testing.T) {
 }
 
 func TestBallWindowHeightRowsAndMessage(t *testing.T) {
-	if got, want := ballWindowHeight(1, false), ballRowHeight; got != want {
+	card := ballCardPadding * 2
+	header := card + ballHeaderHeight + ballRowGap
+	if got, want := ballWindowHeight(1, false), header+ballRowHeight; got != want {
 		t.Fatalf("height(1,false) = %d, want %d", got, want)
 	}
-	if got, want := ballWindowHeight(2, false), 2*ballRowHeight+ballRowGap; got != want {
+	if got, want := ballWindowHeight(2, false), header+2*ballRowHeight+ballRowGap; got != want {
 		t.Fatalf("height(2,false) = %d, want %d", got, want)
 	}
-	if got, want := ballWindowHeight(2, true), 2*ballRowHeight+2*ballRowGap+ballMsgHeight; got != want {
+	if got, want := ballWindowHeight(2, true), header+2*ballRowHeight+2*ballRowGap+ballMsgHeight; got != want {
 		t.Fatalf("height(2,true) = %d, want %d", got, want)
 	}
-	if got, want := ballWindowHeight(0, false), ballRowHeight; got != want {
+	if got, want := ballWindowHeight(0, false), header+ballRowHeight; got != want {
 		t.Fatalf("height(0,false) = %d, want %d", got, want)
 	}
 }
@@ -294,7 +296,7 @@ func TestSettingsExposeFileTransferOptions(t *testing.T) {
 		t.Fatalf("default receive mode = %q", a.receiveMode.Peek())
 	}
 	tt := ui.NewTester(a.view, 1100, 760)
-	if err := tt.Click("Server settings"); err != nil {
+	if err := tt.Click("Settings"); err != nil {
 		t.Fatalf("open settings: %v", err)
 	}
 	texts := joined(tt)

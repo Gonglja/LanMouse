@@ -76,15 +76,23 @@ type App struct {
 	tray     *mygo.Tray
 	quitting bool
 	// Desktop floating device list window state (guarded by ballMu).
-	ballMu    sync.Mutex
-	ballWin   *mygo.Window
-	ballMsg   *ui.Signal[string]
-	ballState floatingBallState
-	awake     func()
-	keepAwake func()
-	done      chan struct{}
-	doneOnce  sync.Once
-	busy      atomic.Bool
+	ballMu     sync.Mutex
+	ballWin    *mygo.Window
+	ballMsg    *ui.Signal[string]
+	ballState  floatingBallState
+	ballOrder  []string
+	ballSel    map[string]bool
+	ballSelRev *ui.Signal[int]
+	// Auto-save state: fingerprints of the settings and layout pages as
+	// they were last persisted, and how long changes have been pending.
+	savedSettingsFP string
+	savedLayoutFP   string
+	settle          int
+	awake           func()
+	keepAwake       func()
+	done            chan struct{}
+	doneOnce        sync.Once
+	busy            atomic.Bool
 
 	snapMu sync.Mutex
 	snap   snapshot
@@ -141,6 +149,8 @@ type App struct {
 	winHelperRunning   *ui.Signal[bool]
 	winHelperBusy      *ui.Signal[bool]
 	updateMode         *ui.Signal[string]
+	uiThemeMode        *ui.Signal[string]
+	uiAccent           *ui.Signal[string]
 	updateStatus       *ui.Signal[string]
 	updateBusySignal   *ui.Signal[bool]
 	updateCanInstall   *ui.Signal[bool]
@@ -230,6 +240,10 @@ func New(settingsFile string) (*App, error) {
 	a.updateWake = make(chan struct{}, 1)
 	a.initSignals()
 	a.loadSignals()
+	// Baseline fingerprints: the state just loaded from disk counts as
+	// saved, so auto-save only reacts to edits made from here on.
+	a.savedSettingsFP = a.settingsFingerprint()
+	a.savedLayoutFP = a.layoutFingerprint()
 	a.role.Set(normalizeMode(a.mode.Peek()))
 	a.rebuildComputers()
 	a.reloadServerConfig()
@@ -287,6 +301,8 @@ func (a *App) initSignals() {
 	a.receiveMode = ui.NewSignal(filetransfer.ReceiveModeInbox)
 	a.receiveDir = ui.NewSignal("")
 	a.ballMsg = ui.NewSignal("")
+	a.ballSel = map[string]bool{}
+	a.ballSelRev = ui.NewSignal(0)
 	a.relativeMoves = ui.NewSignal(false)
 	a.enableDelay = ui.NewSignal(false)
 	a.enableDoubleTap = ui.NewSignal(false)
@@ -304,6 +320,8 @@ func (a *App) initSignals() {
 	a.winHelperRunning = ui.NewSignal(false)
 	a.winHelperBusy = ui.NewSignal(false)
 	a.updateMode = ui.NewSignal(updateModeAuto)
+	a.uiThemeMode = ui.NewSignal("system")
+	a.uiAccent = ui.NewSignal("indigo")
 	a.updateStatus = ui.NewSignal(tr("Never checked for updates."))
 	a.updateBusySignal = ui.NewSignal(false)
 	a.updateCanInstall = ui.NewSignal(false)
@@ -435,6 +453,12 @@ func (a *App) loadSignals() {
 	a.checkPeers.Set(v.BoolDefaulted(config.KeySecurityCheckPeers))
 	a.clipboardOn.Set(v.BoolDefaulted(config.KeyServerEnableClipboard))
 	a.floatingBall.Set(v.BoolDefaulted(config.KeyCoreFloatingBall))
+	a.ballMu.Lock()
+	a.ballOrder = strings.Split(strings.Trim(v.Get(config.KeyCoreBallDeviceOrder), ","), ",")
+	if len(a.ballOrder) == 1 && a.ballOrder[0] == "" {
+		a.ballOrder = nil
+	}
+	a.ballMu.Unlock()
 	a.receiveMode.Set(filetransfer.NormalizeReceiveMode(v.Get(config.KeyFileTransferReceiveMode)))
 	a.receiveDir.Set(v.Get(config.KeyFileTransferReceiveDir))
 	a.relativeMoves.Set(v.BoolDefaulted(config.KeyServerRelativeMouse))
@@ -450,6 +474,8 @@ func (a *App) loadSignals() {
 	a.preventSleep.Set(v.BoolDefaulted(config.KeyCorePreventSleep))
 	a.autoStart.Set(v.Bool(config.KeyCoreAutoStart, false))
 	a.updateMode.Set(normalizeUpdateMode(v.GetDefaulted(config.KeyCoreUpdateMode)))
+	a.uiThemeMode.Set(normalizeThemeMode(v.GetDefaulted(config.KeyCoreUITheme)))
+	a.uiAccent.Set(normalizeAccent(v.Get(config.KeyCoreUIAccent)))
 	a.updateLastCheck = parseLastCheck(v.Get(config.KeyCoreUpdateLastCheck))
 	a.updateStatus.Set(formatLastCheck(a.updateLastCheck))
 	a.heartbeatOn.Set(v.BoolDefaulted(config.KeyServerEnableHeartbeat))
@@ -637,6 +663,8 @@ func (a *App) applySettingsFromSignals() error {
 	v.Set(config.KeyCorePreventSleep, boolString(a.preventSleep.Peek()))
 	v.Set(config.KeyCoreAutoStart, boolString(a.autoStart.Peek()))
 	v.Set(config.KeyCoreUpdateMode, normalizeUpdateMode(a.updateMode.Peek()))
+	v.Set(config.KeyCoreUITheme, normalizeThemeMode(a.uiThemeMode.Peek()))
+	v.Set(config.KeyCoreUIAccent, normalizeAccent(a.uiAccent.Peek()))
 	v.Set(config.KeyServerEnableHeartbeat, boolString(a.heartbeatOn.Peek()))
 	v.Set(config.KeyServerWin32KeepForeground, boolString(a.win32Foreground.Peek()))
 	if err := a.manager.Save(); err != nil {
@@ -702,6 +730,90 @@ func (a *App) saveSettings() {
 		return
 	}
 	a.notice.Set(tr("Settings saved."))
+}
+
+// settingsFingerprint summarizes every signal that applySettingsFromSignals
+// persists, plus the interface language, so the poll loop can detect user
+// edits and save them without an explicit save button.
+func (a *App) settingsFingerprint() string {
+	p := []string{
+		a.mode.Peek(), a.computerName.Peek(), a.interfaceAddr.Peek(), a.port.Peek(),
+		a.remoteHost.Peek(), a.retryInterval.Peek(), a.heartbeat.Peek(),
+		a.protocolName.Peek(), a.logLevel.Peek(), a.certPath.Peek(), a.keySize.Peek(),
+		a.clipboardSize.Peek(), a.fileTransferLimit.Peek(), a.switchDelay.Peek(),
+		a.doubleTap.Peek(), a.gridWidth.Peek(), a.gridHeight.Peek(),
+		a.enterCommand.Peek(), a.exitCommand.Peek(),
+		boolString(a.tlsEnabled.Peek()), boolString(a.quicEnabled.Peek()),
+		boolString(a.checkPeers.Peek()), boolString(a.clipboardOn.Peek()),
+		boolString(a.floatingBall.Peek()),
+		a.receiveMode.Peek(), a.receiveDir.Peek(),
+		boolString(a.relativeMoves.Peek()), boolString(a.enableDelay.Peek()),
+		boolString(a.enableDoubleTap.Peek()), boolString(a.defaultLock.Peek()),
+		boolString(a.disableLock.Peek()), boolString(a.enableEnter.Peek()),
+		boolString(a.enableExit.Peek()), boolString(a.languageSync.Peek()),
+		boolString(a.invertX.Peek()), boolString(a.invertY.Peek()),
+		boolString(a.preventSleep.Peek()), a.updateMode.Peek(),
+		boolString(a.heartbeatOn.Peek()), boolString(a.win32Foreground.Peek()),
+		normalizeThemeMode(a.uiThemeMode.Peek()), normalizeAccent(a.uiAccent.Peek()),
+		a.lang.Peek(),
+	}
+	return strings.Join(p, "\x1f")
+}
+
+// layoutFingerprint summarizes the computers page: the computer list, the
+// grid shape and the placed monitors.
+func (a *App) layoutFingerprint() string {
+	p := []string{strconv.Itoa(a.gridCols.Peek()), strconv.Itoa(a.gridRows.Peek())}
+	for i := 0; i < a.gridCellCount.Peek() && i < len(a.gridCells); i++ {
+		p = append(p, a.gridCells[i].Computer.Peek())
+	}
+	for _, m := range a.monitors.Peek() {
+		p = append(p, fmt.Sprintf("%s:%d,%d,%d,%d", m.Name, m.X, m.Y, m.W, m.H))
+	}
+	p = append(p, strings.Join(a.computers.Peek(), ","))
+	return strings.Join(p, "\x1f")
+}
+
+// autoSave persists changes once their fingerprint has stayed stable for two
+// consecutive polls (~700ms), so typing does not save halfway through.
+func (a *App) autoSave() {
+	settingsFP := a.settingsFingerprint()
+	layoutFP := a.layoutFingerprint()
+	if settingsFP == a.savedSettingsFP && layoutFP == a.savedLayoutFP {
+		a.settle = 0
+		return
+	}
+	a.settle++
+	if a.settle < 2 {
+		return
+	}
+	a.settle = 0
+	a.savedSettingsFP = settingsFP
+	a.savedLayoutFP = layoutFP
+	w := a.currentWindow()
+	if w == nil || w.IsDestroyed() {
+		a.saveChangedSettings(false)
+		return
+	}
+	w.Update(func() { a.saveChangedSettings(true) })
+}
+
+// saveChangedSettings persists the current signals and, when monitors are
+// placed, regenerates the layout configuration. applyLanguage refreshes the
+// interface when the language select changed since it was last applied.
+func (a *App) saveChangedSettings(applyLanguage bool) {
+	if err := a.applySettingsFromSignals(); err != nil {
+		a.notice.Set(err.Error())
+		a.log.Error("could not save settings", "error", err)
+		return
+	}
+	if len(a.monitors.Peek()) > 0 {
+		a.applyLayoutToConfig()
+	}
+	if applyLanguage && normalizeLang(a.lang.Peek()) != normalizeLang(mygo.App.Locale()) {
+		a.applyLanguage()
+	}
+	a.log.Info("settings saved automatically")
 }
 
 // saveSettingsAndLanguage saves the settings page and applies the selected
@@ -1523,11 +1635,49 @@ func (a *App) applySnapshot(s snapshot) {
 	a.receivedFiles.Set(s.received)
 	prevClients := a.connectedClients.Peek()
 	prevOnline := a.serverOnline.Peek()
-	a.connectedClients.Set(s.connected)
+	ordered := a.orderClientNames(s.connected)
+	a.connectedClients.Set(ordered)
 	a.serverOnline.Set(s.serverOnline)
-	if !slices.Equal(prevClients, s.connected) || prevOnline != s.serverOnline {
+	a.pruneBallSelection(ordered)
+	if !slices.Equal(prevClients, ordered) || prevOnline != s.serverOnline {
 		a.relayoutBallWindow()
 	}
+}
+
+// orderClientNames sorts the connected clients by the saved floating-device
+// order, keeping unseen devices at the end.
+func (a *App) orderClientNames(clients []string) []string {
+	a.ballMu.Lock()
+	defer a.ballMu.Unlock()
+	return sortClientNames(clients, a.ballOrder)
+}
+
+// pruneBallSelection drops selected devices that are no longer connected so
+// a stale checkbox never sends to a ghost target.
+func (a *App) pruneBallSelection(ordered []string) {
+	a.ballMu.Lock()
+	sel := a.ballSel
+	if len(sel) == 0 {
+		a.ballMu.Unlock()
+		return
+	}
+	live := map[string]bool{}
+	for _, n := range ordered {
+		live[n] = true
+	}
+	next := map[string]bool{}
+	for n := range sel {
+		if live[n] {
+			next[n] = true
+		}
+	}
+	if len(next) != len(sel) {
+		a.ballSel = next
+		a.ballMu.Unlock()
+		a.ballSelRev.Set(a.ballSelRev.Peek() + 1)
+		return
+	}
+	a.ballMu.Unlock()
 }
 
 func (a *App) pushSnapshot() {
@@ -1559,6 +1709,7 @@ func (a *App) pollLoop() {
 		case <-t.C:
 			a.refreshSnapshot()
 			a.pushSnapshot()
+			a.autoSave()
 		}
 	}
 }

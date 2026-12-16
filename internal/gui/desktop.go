@@ -89,14 +89,22 @@ func (a *App) ShowWindow() {
 		return
 	}
 	w = mygo.NewWindow(mygo.WindowOptions{
-		Title:           "Lan Mouse",
-		Width:           760,
-		Height:          520,
-		MinWidth:        600,
-		MinHeight:       390,
-		StateKey:        "lan-mouse-main",
-		BackgroundColor: "light-dark(#f5f5f7, #1c1c1e)",
-		Content:         ui.View(a.view),
+		Title:     "Lan Mouse",
+		Width:     760,
+		Height:    520,
+		MinWidth:  600,
+		MinHeight: 390,
+		StateKey:  "lan-mouse-main",
+		// Hide the native title bar and its controls: the page header draws
+		// its own minimize and close buttons (no maximize) in the top right.
+		// The acrylic/glass vibrancy shows wherever the page paints
+		// translucently, giving the window its frosted look.
+		TitleBarStyle:     mygo.TitleBarHidden,
+		HideWindowButtons: true,
+		DisableMaximize:   true,
+		Transparent:       true,
+		Vibrancy:          mygo.VibrancyGlass,
+		Content:           ui.View(a.view),
 	})
 	if err := w.SetIcon(appIconPNG); err != nil {
 		a.log.Debug("window icon unavailable", "error", err)
@@ -122,7 +130,7 @@ func (a *App) setupTray() {
 	menu := mygo.NewMenu([]*mygo.MenuItem{
 		{Label: tr("Show Lan Mouse"), Click: func(*mygo.MenuItem, *mygo.Window) { a.ShowWindow() }},
 		mygo.Separator(),
-		{Label: tr("Quit Lan Mouse"), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
+		{Label: tr("Quit"), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
 	})
 	tray, err := mygo.NewTray(mygo.TrayOptions{
 		ID: "main", Icon: trayIconPNG(), IconIsTemplate: false, ToolTip: "Lan Mouse", Menu: menu,

@@ -46,12 +46,11 @@ func TestComputersPageMergesLayoutAndComputers(t *testing.T) {
 	}
 	texts := joined(tt)
 	for _, want := range []string{
-		"Add a computer",
 		"Monitor arrangement",
 		"Configured computers",
 		"Auto arrange",
 		"Refresh resolutions",
-		"Place",
+		"Add computer",
 	} {
 		if !strings.Contains(texts, want) {
 			t.Fatalf("merged computers page missing %q: %s", want, texts)
@@ -68,6 +67,9 @@ func TestComputersPageMergesLayoutAndComputers(t *testing.T) {
 	texts = joined(tt)
 	if !strings.Contains(texts, "laptop") || !strings.Contains(texts, "Not on the layout") {
 		t.Fatalf("new computer row missing or not marked unplaced: %s", texts)
+	}
+	if !strings.Contains(texts, "Place") {
+		t.Fatalf("unplaced computer row should offer Place: %s", texts)
 	}
 	if got := readFileIfExists(t, settingsFile); strings.Contains(got, "laptop") {
 		t.Fatalf("draft computer should not be persisted before saving: %s", got)
@@ -88,9 +90,9 @@ func TestComputersPageMergesLayoutAndComputers(t *testing.T) {
 	if !placed {
 		t.Fatalf("laptop was not placed on the layout: %+v", a.monitors.Get())
 	}
-	if err := tt.Click("Save settings"); err != nil {
-		t.Fatalf("click save settings: %v", err)
-	}
+	// Changes save themselves: let the auto-save settle and persist.
+	a.autoSave()
+	a.autoSave()
 	tt.Frame()
 	if got := readFileIfExists(t, settingsFile); !strings.Contains(got, "laptop") {
 		t.Fatalf("saved settings missing added computer: %s", got)
@@ -103,15 +105,15 @@ func TestComputersPageMergesLayoutAndComputers(t *testing.T) {
 		t.Fatalf("notice after save = %q", got)
 	}
 
-	// Removing a computer removes its monitor entry and only persists on save.
+	// Removing a computer removes its monitor entry; the next auto-save
+	// persists the removal.
 	a.removeComputer("laptop")
 	tt.Frame()
 	if got := readFileIfExists(t, settingsFile); !strings.Contains(got, "laptop") {
 		t.Fatalf("removing a computer should stay a draft until saving: %s", got)
 	}
-	if err := tt.Click("Save settings"); err != nil {
-		t.Fatalf("click save settings after remove: %v", err)
-	}
+	a.autoSave()
+	a.autoSave()
 	tt.Frame()
 	if got := readFileIfExists(t, settingsFile); strings.Contains(got, "laptop") {
 		t.Fatalf("saved settings still list removed computer: %s", got)

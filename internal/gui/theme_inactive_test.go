@@ -16,14 +16,16 @@ func TestPrimaryButtonsKeepAccentWhenWindowInactive(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt := ui.NewTester(a.view, 1100, 3000)
-	if err := tt.Click("Server settings"); err != nil {
-		t.Fatalf("click Server settings: %v", err)
-	}
-	r, ok := tt.Find("Save settings")
+	// The save button is gone; the Console page's Start button is the
+	// primary accent control to sample.
+	r, ok := tt.Find("Start")
 	if !ok {
-		t.Fatal("Save settings button not found")
+		t.Fatal("Start button not found")
 	}
-	ac := ui.LightTheme().Resolve(ui.LightTheme().Accent)
+	// The app's own accent is the indigo preset of the redesigned theme,
+	// not mygo's stock blue.
+	th := appLightTheme()
+	ac := th.Resolve(th.Accent)
 	accent := color.RGBA{R: ac.R, G: ac.G, B: ac.B, A: ac.A}
 	sample := func() color.RGBA {
 		img := tt.Image()
