@@ -25,8 +25,10 @@ const (
 	ClipboardChunkSize          = 512 * 1024
 	// ClipboardEnd is one past the last in-memory clipboard format
 	// (text=0, HTML=1, bitmap=2). Files are never carried by the clipboard.
-	ClipboardEnd        = 3
-	MaxClipboardSize    = 100 << 20
+	ClipboardEnd     = 3
+	MaxClipboardSize = 100 << 20
+	// MaxFileTransferSize is the hard cap on a single transferred file, not
+	// on the total size of a multi-file transfer.
 	MaxFileTransferSize = 16 << 30
 	FileChunkSize       = 512 << 10
 )

@@ -146,6 +146,20 @@ func TestReceiverRejectsUnsafePathsAndOversize(t *testing.T) {
 	if !ev.Cancel || ev.Err != protocol.ErrLimitExceeded {
 		t.Fatalf("oversize start = %+v", ev)
 	}
+	// The limit applies per file: a multi-file transfer whose total exceeds
+	// the limit but whose individual files do not must be accepted.
+	recv2 := NewReceiver(t.TempDir(), 4)
+	start := protocol.FileStartMessage(3, 5, []protocol.FileEntry{{Path: "a.txt", Size: 3}, {Path: "b.txt", Size: 2}})
+	if ev := recv2.Handle(start); ev.Cancel || ev.Err != nil {
+		t.Fatalf("per-file over-total transfer rejected: %+v", ev)
+	}
+	// A single oversize file inside an accepted manifest is still rejected.
+	recv3 := NewReceiver(t.TempDir(), 4)
+	start3 := protocol.FileStartMessage(4, 8, []protocol.FileEntry{{Path: "a.txt", Size: 3}, {Path: "big.txt", Size: 5}, {Path: "c.txt", Size: 0}})
+	ev3 := recv3.Handle(start3)
+	if !ev3.Cancel || ev3.Err != protocol.ErrLimitExceeded {
+		t.Fatalf("oversize single file accepted: %+v", ev3)
+	}
 }
 
 func TestReceiverChunkErrorsCancelAndCleanup(t *testing.T) {

@@ -947,6 +947,8 @@ func (a *App) settingsView() {
 		ui.Column().Style(settingListStyle).Children(func() {
 			a.settingToggleRow(tr("Desktop device widget"), tr("Show connected devices on the desktop. Drag files onto a device to send them."), a.floatingBall)
 			ui.Divider()
+			a.settingInputRow(tr("File transfer limit (MB)"), tr("Maximum size of a single transferred file."), "16384", a.fileTransferLimit, 140)
+			ui.Divider()
 			a.settingRow(tr("Receive mode"), "", settingControlStyle, func() {
 				ui.SelectNamed(a.receiveMode, []string{filetransfer.ReceiveModeInbox, filetransfer.ReceiveModeConfirm, filetransfer.ReceiveModeForce}, receiveModeName).Label(tr("Receive mode")).Style(s.Width(s.Fill))
 			})

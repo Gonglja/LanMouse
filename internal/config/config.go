@@ -194,6 +194,7 @@ const (
 	KeyClientInvertXScroll         = "client/invertXScroll"
 	KeyClientInvertYScroll         = "client/invertYScroll"
 	KeyServerClipboardSize         = "server/clipboardSize"
+	KeyFileTransferLimit           = "fileTransfer/limit"
 	KeyServerEnableClipboard       = "server/enableClipboard"
 	KeyServerExternalConfig        = "server/externalConfig"
 	KeyServerExternalConfigFile    = "server/externalConfigFile"
@@ -253,6 +254,11 @@ func Default(key string) string {
 		return "250"
 	case KeyServerClipboardSize:
 		return "100"
+	case KeyFileTransferLimit:
+		// Per-single-file limit for file transfers, in MB. Defaults to the
+		// protocol hard cap (16 GiB) so the clipboard limit does not restrict
+		// file transfers.
+		return "16384"
 	case KeyClientXScrollScale, KeyClientYScrollScale:
 		return "1"
 	case KeyClientLanguageSync:

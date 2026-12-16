@@ -233,7 +233,7 @@ func New(opts Options) *Server {
 		opts.MaxClipboardKB = protocol.MaxClipboardSize / 1024
 	}
 	if opts.MaxFileTransferKB == 0 {
-		opts.MaxFileTransferKB = 100 * 1024
+		opts.MaxFileTransferKB = 16384 * 1024
 	}
 	if opts.MaxFileTransferKB > protocol.MaxFileTransferSize/1024 {
 		opts.MaxFileTransferKB = protocol.MaxFileTransferSize / 1024
@@ -1833,8 +1833,10 @@ func (s *Server) SendFiles(computer string, paths []string) error {
 		return errors.New("no files selected")
 	}
 	limit := s.fileLimitBytes()
-	if snap.Total > limit {
-		return fmt.Errorf("files exceed the %s transfer limit", formatTransferLimit(limit))
+	for _, f := range snap.Files {
+		if f.Size > limit {
+			return fmt.Errorf("%s exceeds the %s per-file transfer limit", f.Path, formatTransferLimit(limit))
+		}
 	}
 	s.startFileSend(c, snap)
 	return nil

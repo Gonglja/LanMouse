@@ -214,7 +214,7 @@ func New(opts Options) *Client {
 		opts.ReconnectMax = 10 * time.Second
 	}
 	if opts.FileTransferLimitKB <= 0 {
-		opts.FileTransferLimitKB = 100 * 1024
+		opts.FileTransferLimitKB = 16384 * 1024
 	}
 	if opts.FileTransferLimitKB > protocol.MaxFileTransferSize/1024 {
 		opts.FileTransferLimitKB = protocol.MaxFileTransferSize / 1024
@@ -963,8 +963,10 @@ func (c *Client) SendFiles(paths []string) error {
 	if len(snap.Files) == 0 {
 		return errors.New("no files selected")
 	}
-	if snap.Total > limit {
-		return fmt.Errorf("files exceed the %s transfer limit", formatTransferLimit(limit))
+	for _, f := range snap.Files {
+		if f.Size > limit {
+			return fmt.Errorf("%s exceeds the %s per-file transfer limit", f.Path, formatTransferLimit(limit))
+		}
 	}
 	c.startFileSend(conn, snap)
 	return nil

@@ -107,6 +107,7 @@ type App struct {
 	certPath           *ui.Signal[string]
 	keySize            *ui.Signal[string]
 	clipboardSize      *ui.Signal[string]
+	fileTransferLimit  *ui.Signal[string]
 	switchDelay        *ui.Signal[string]
 	doubleTap          *ui.Signal[string]
 	xScale             *ui.Signal[string]
@@ -268,6 +269,7 @@ func (a *App) initSignals() {
 	a.certPath = ui.NewSignal("")
 	a.keySize = ui.NewSignal("2048")
 	a.clipboardSize = ui.NewSignal("100")
+	a.fileTransferLimit = ui.NewSignal("16384")
 	a.switchDelay = ui.NewSignal("250")
 	a.doubleTap = ui.NewSignal("250")
 	a.xScale = ui.NewSignal("1")
@@ -419,6 +421,7 @@ func (a *App) loadSignals() {
 	a.certPath.Set(cp)
 	a.keySize.Set(v.GetDefaulted(config.KeySecurityKeySize))
 	a.clipboardSize.Set(v.GetDefaulted(config.KeyServerClipboardSize))
+	a.fileTransferLimit.Set(v.GetDefaulted(config.KeyFileTransferLimit))
 	a.switchDelay.Set(v.GetDefaulted(config.KeyServerSwitchDelay))
 	a.doubleTap.Set(v.GetDefaulted(config.KeyServerSwitchDoubleTap))
 	a.xScale.Set(strconv.FormatFloat(v.FloatDefaulted(config.KeyClientXScrollScale), 'f', -1, 64))
@@ -560,6 +563,10 @@ func (a *App) applySettingsFromSignals() error {
 	if err != nil {
 		return err
 	}
+	ft, err := parseIntField(tr("File transfer limit MB"), a.fileTransferLimit.Peek(), 1, 16384)
+	if err != nil {
+		return err
+	}
 	sd, err := parseIntField(tr("Switch delay"), a.switchDelay.Peek(), 0, 60000)
 	if err != nil {
 		return err
@@ -601,6 +608,7 @@ func (a *App) applySettingsFromSignals() error {
 	v.Set(config.KeySecurityCertificate, strings.TrimSpace(a.certPath.Peek()))
 	v.Set(config.KeySecurityKeySize, strconv.Itoa(ks))
 	v.Set(config.KeyServerClipboardSize, strconv.Itoa(cs))
+	v.Set(config.KeyFileTransferLimit, strconv.Itoa(ft))
 	v.Set(config.KeyServerSwitchDelay, strconv.Itoa(sd))
 	v.Set(config.KeyServerSwitchDoubleTap, strconv.Itoa(dt))
 	v.Set(config.KeyServerGridWidth, strconv.Itoa(gw))

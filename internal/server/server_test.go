@@ -335,8 +335,8 @@ func TestOptionsAdvertiseFileTransfer(t *testing.T) {
 	if opts[protocol.OptionFileTransfer] != 1 {
 		t.Fatalf("FCLP not advertised: %v", opts)
 	}
-	if opts[protocol.OptionFileTransferLimit] != 100*1024 {
-		t.Fatalf("FLMT = %d, want %d", opts[protocol.OptionFileTransferLimit], 100*1024)
+	if opts[protocol.OptionFileTransferLimit] != 16384*1024 {
+		t.Fatalf("FLMT = %d, want %d", opts[protocol.OptionFileTransferLimit], 16384*1024)
 	}
 }
 

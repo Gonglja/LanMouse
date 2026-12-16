@@ -357,7 +357,9 @@ type Receiver struct {
 	BaseDir string
 	// SaveDir, when non-empty, moves completed top-level entries there
 	// instead of leaving them in the session inbox.
-	SaveDir    string
+	SaveDir string
+	// Limit caps the size of a single received file (not the whole
+	// transfer). Zero means protocol.MaxFileTransferSize.
 	Limit      uint64
 	OnStart    func(id uint32, total uint64, fileCount int)
 	OnProgress func(id uint32, done, total uint64, current string, fileIndex int)
@@ -550,7 +552,7 @@ func validateRelPath(p string) (clean string, isDir bool, err error) {
 
 func (r *Receiver) handleStart(msg *protocol.DFTRMessage) Event {
 	id := msg.TransferID
-	if msg.TotalBytes > r.limit() {
+	if msg.TotalBytes > protocol.MaxFileTransferSize {
 		return Event{Cancel: true, TransferID: id, Err: protocol.ErrLimitExceeded}
 	}
 	if len(msg.Files) == 0 {
@@ -567,6 +569,11 @@ func (r *Receiver) handleStart(msg *protocol.DFTRMessage) Event {
 			return Event{Cancel: true, TransferID: id, Err: fmt.Errorf("duplicate file path %q", clean)}
 		}
 		seen[clean] = true
+		// The configured limit applies per single file, not to the whole
+		// transfer.
+		if f.Size > r.limit() {
+			return Event{Cancel: true, TransferID: id, Err: protocol.ErrLimitExceeded}
+		}
 		if f.Size > msg.TotalBytes || sum > msg.TotalBytes-f.Size {
 			return Event{Cancel: true, TransferID: id, Err: errors.New("manifest exceeds total")}
 		}
