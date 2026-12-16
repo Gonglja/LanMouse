@@ -247,18 +247,29 @@ func New(opts Options) *Client {
 // Run connects and reconnects until Stop is called.
 func (c *Client) Run() error {
 	backoff := c.opts.ReconnectMin
+	failures := 0
 	for {
 		select {
 		case <-c.stop:
 			return nil
 		default:
 		}
-		err := c.connectOnce()
+		connected, err := c.connectOnce()
 		if err != nil {
-			c.log.Warn("connection failed", "error", err)
+			if connected {
+				failures = 0
+			}
+			if failures == 0 {
+				c.log.Warn("connection failed", "error", err)
+			} else {
+				c.log.Debug("connection failed; retrying", "error", err, "attempt", failures+1)
+			}
+			failures++
 			if c.opts.OnError != nil {
 				c.opts.OnError(err)
 			}
+		} else {
+			failures = 0
 		}
 		select {
 		case <-c.stop:
@@ -285,13 +296,16 @@ func (c *Client) Stop() {
 	c.mu.Unlock()
 }
 
-func (c *Client) connectOnce() error {
+// connectOnce dials the configured server and serves the connection until
+// it ends. connected reports whether a connection was established, so the
+// caller can tell a first dial failure from a dropped session.
+func (c *Client) connectOnce() (connected bool, err error) {
 	hosts := c.opts.ServerHosts
 	if len(hosts) == 0 {
 		hosts = c.opts.Settings.List(config.KeyClientRemoteHost)
 	}
 	if len(hosts) == 0 {
-		return errors.New("no remote host configured")
+		return false, errors.New("no remote host configured")
 	}
 	var lastErr error
 	for _, host := range hosts {
@@ -319,9 +333,9 @@ func (c *Client) connectOnce() error {
 			c.conn = nil
 		}
 		c.mu.Unlock()
-		return err
+		return true, err
 	}
-	return lastErr
+	return false, lastErr
 }
 
 func (c *Client) quicUsable(host string) bool {
@@ -544,7 +558,7 @@ func (c *Client) watchClipboard(conn net.Conn, done <-chan struct{}) {
 			if same {
 				continue
 			}
-			c.log.Info("sending clipboard", "id", cid, "bytes", len(data))
+			c.log.Debug("sending clipboard", "id", cid, "bytes", len(data))
 			if err := c.writeClipboard(conn, cid, seq, payload); err != nil {
 				return
 			}
@@ -611,10 +625,10 @@ func (c *Client) handle(conn net.Conn, p []byte) error {
 		if err := c.opts.Input.Enter(mask); err != nil {
 			return err
 		}
-		c.log.Info("entered by server", "x", int(int16(x)), "y", int(int16(y)))
+		c.log.Debug("entered by server", "x", int(int16(x)), "y", int(int16(y)))
 		return c.opts.Input.MoveCursor(int(int16(x)), int(int16(y)))
 	case "COUT":
-		c.log.Info("left by server")
+		c.log.Debug("left by server")
 		c.mu.Lock()
 		c.active = false
 		c.mu.Unlock()
@@ -879,7 +893,7 @@ func (c *Client) receiveClipboard(p []byte) error {
 		}
 	}
 	c.mu.Unlock()
-	c.log.Info("remote clipboard applied", "id", id, "bytes", len(clip.Get(0)))
+	c.log.Debug("remote clipboard applied", "id", id, "bytes", len(clip.Get(0)))
 	for f := uint32(0); f < protocol.TotalFormats; f++ {
 		if clip.Has(f) {
 			_ = c.opts.Input.SetClipboard(f, clip.Get(f))

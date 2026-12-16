@@ -419,13 +419,24 @@ var zhHans = map[string]string{
 	"Trusted peer databases cleared.": "可信对端数据库已清除。",
 
 	// Logs
-	"Core log":         "核心日志",
-	"in-memory buffer": "内存缓冲区",
+	"Core log":            "核心日志",
+	"Running log":         "运行日志",
+	"in-memory buffer":    "内存缓冲区",
 	"Live log output from the in-process core. File: ": "进程内核心的实时日志。文件：",
 	"Copy log":                            "复制日志",
 	"Log copied to the system clipboard.": "日志已复制到系统剪贴板。",
 	"Clear log":                           "清空日志",
 	"Log buffer cleared.":                 "日志缓冲区已清空。",
+	"All levels":                          "全部级别",
+	"Filter by level":                     "按级别筛选",
+	"Export log":                          "导出日志",
+	"Log files":                           "日志文件",
+	"Could not export log: ":              "无法导出日志：",
+	"Log exported to ":                    "日志已导出到 ",
+	"No log entries to show.":             "暂无可显示的日志。",
+	"Logs are also written to ":           "日志同时写入 ",
+	"Logs are kept in memory for this session only.": "日志仅保存在内存中，退出后清空。",
+	"Auto-scroll": "自动滚动",
 
 	// Desktop menus / tray / dialogs
 	"File":                                  "文件",

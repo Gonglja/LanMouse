@@ -56,7 +56,7 @@ type snapshot struct {
 	connected    []string
 	serverOnline bool
 	active       string
-	logs         string
+	logs         []logging.Entry
 	transfers    []filetransfer.Progress
 	received     []filetransfer.ReceivedFile
 }
@@ -68,6 +68,10 @@ type App struct {
 	logBuf       *logging.Buffer
 	log          *logging.Logger
 	logPath      string
+	// allLogEntries is the latest snapshot of the log buffer before the
+	// logs page level filter; both are owned by the UI thread.
+	allLogEntries []logging.Entry
+	logList       *ui.ListElement[logging.Entry, uint64]
 
 	mu       sync.Mutex
 	core     *app.Core
@@ -174,7 +178,9 @@ type App struct {
 	connectAddr       *ui.Signal[string]
 	listenAddrText    *ui.Signal[string]
 	listenModeText    *ui.Signal[string]
-	logText           *ui.Signal[string]
+	logEntries        *ui.Signal[[]logging.Entry]
+	logFilter         *ui.Signal[string]
+	autoScroll        *ui.Signal[bool]
 	transfers         *ui.Signal[[]filetransfer.Progress]
 	activeTransfers   *ui.Signal[[]filetransfer.Progress]
 	receivedFiles     *ui.Signal[[]filetransfer.ReceivedFile]
@@ -264,7 +270,8 @@ func New(settingsFile string) (*App, error) {
 	a.connectAddr.Set(a.snap.connectAddr)
 	a.listenAddrText.Set(a.snap.listenAddr)
 	a.listenModeText.Set(a.snap.listenMode)
-	a.logText.Set(a.snap.logs)
+	a.allLogEntries = a.snap.logs
+	a.setLogEntries()
 	a.running.Set(a.snap.running)
 	a.coreActive.Set(a.snap.coreActive)
 	a.refreshWinHelper()
@@ -343,7 +350,9 @@ func (a *App) initSignals() {
 	a.connectAddr = ui.NewSignal("")
 	a.listenAddrText = ui.NewSignal("")
 	a.listenModeText = ui.NewSignal("")
-	a.logText = ui.NewSignal("")
+	a.logEntries = ui.NewSignalFunc([]logging.Entry(nil), nil)
+	a.logFilter = ui.NewSignal("all")
+	a.autoScroll = ui.NewSignal(true)
 	a.transfers = ui.NewSignalFunc([]filetransfer.Progress(nil), nil)
 	a.activeTransfers = ui.NewSignalFunc([]filetransfer.Progress(nil), nil)
 	a.receivedFiles = ui.NewSignalFunc([]filetransfer.ReceivedFile(nil), nil)
@@ -685,7 +694,7 @@ func (a *App) applySettingsFromSignalsWithMode(mode string) error {
 		return err
 	}
 	a.log.SetLevel(v.GetDefaulted(config.KeyLogLevel))
-	a.log.Info("settings saved", "file", a.manager.SettingsPath())
+	a.log.Debug("settings saved", "file", a.manager.SettingsPath())
 	a.syncFloatingBall()
 	a.wakeUpdateLoop()
 	return nil
@@ -743,6 +752,7 @@ func (a *App) saveSettings() {
 		a.log.Error("could not save settings", "error", err)
 		return
 	}
+	a.log.Info("settings saved", "file", a.manager.SettingsPath())
 	a.notice.Set(tr("Settings saved."))
 }
 
@@ -849,7 +859,7 @@ func (a *App) saveChangedSettings(applyLanguage bool) bool {
 	if applyLanguage && normalizeLang(a.lang.Peek()) != normalizeLang(mygo.App.Locale()) {
 		a.applyLanguage()
 	}
-	a.log.Info("settings saved automatically")
+	a.log.Debug("settings saved automatically")
 	return true
 }
 
@@ -862,6 +872,7 @@ func (a *App) saveSettingsAndLanguage() {
 		a.log.Error("could not save settings", "error", err)
 		return
 	}
+	a.log.Info("settings saved", "file", a.manager.SettingsPath())
 	a.applyLanguage()
 	a.notice.Set(tr("Settings saved."))
 }
@@ -1479,7 +1490,7 @@ func (a *App) computeSnapshot() snapshot {
 			st = app.Status{}
 		}
 	}
-	s := snapshot{running: st.Running, coreActive: coreActive, logs: a.logBuf.String(), connected: st.Clients, transfers: st.FileTransfers, received: st.ReceivedFiles}
+	s := snapshot{running: st.Running, coreActive: coreActive, logs: a.logBuf.Entries(), connected: st.Clients, transfers: st.FileTransfers, received: st.ReceivedFiles}
 	remote := strings.TrimSpace(a.manager.Values.GetDefaulted(config.KeyClientRemoteHost))
 	port := a.manager.Values.GetDefaulted(config.KeyCorePort)
 	portInt := a.manager.Values.IntDefaulted(config.KeyCorePort)
@@ -1666,7 +1677,7 @@ func (a *App) applySnapshot(s snapshot) {
 	a.connectAddr.Set(s.connectAddr)
 	a.listenAddrText.Set(s.listenAddr)
 	a.listenModeText.Set(s.listenMode)
-	a.logText.Set(s.logs)
+	a.applyLogSnapshot(s.logs)
 	a.transfers.Set(s.transfers)
 	a.activeTransfers.Set(activeTransfersOf(s.transfers))
 	a.receivedFiles.Set(s.received)

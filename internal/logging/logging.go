@@ -8,8 +8,10 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Logger wraps slog.Logger and supports runtime level changes.
@@ -21,12 +23,33 @@ type Logger struct {
 	buf   *Buffer
 }
 
+// Attr is one key=value pair of a structured log entry.
+type Attr struct {
+	Key   string
+	Value string
+}
+
+// Entry is one parsed log line: the time, level, message and attributes
+// of an slog text record, or the raw text of a line that is not one.
+type Entry struct {
+	// Seq grows with every line appended to a buffer so the UI can key
+	// rows by it across trims and clears.
+	Seq   uint64
+	Time  time.Time
+	Level string
+	Msg   string
+	Attrs []Attr
+	Raw   string
+}
+
 // Buffer is a bounded in-memory log sink for the MyGo management UI.
 type Buffer struct {
-	mu    sync.RWMutex
-	limit int
-	lines []string
-	part  string
+	mu      sync.RWMutex
+	limit   int
+	lines   []string
+	entries []Entry
+	seq     uint64
+	part    string
 }
 
 // NewBuffer creates a ring buffer retaining up to limit lines.
@@ -49,11 +72,94 @@ func (b *Buffer) Write(p []byte) (int, error) {
 			continue
 		}
 		b.lines = append(b.lines, line)
+		b.seq++
+		e := parseEntry(line)
+		e.Seq = b.seq
+		b.entries = append(b.entries, e)
 	}
 	if len(b.lines) > b.limit {
 		b.lines = append([]string(nil), b.lines[len(b.lines)-b.limit:]...)
 	}
+	if len(b.entries) > b.limit {
+		b.entries = append([]Entry(nil), b.entries[len(b.entries)-b.limit:]...)
+	}
 	return len(p), nil
+}
+
+// parseEntry splits one slog text line into its structured parts. Lines
+// that are not slog text (no key=value tokens) keep their whole text as
+// the message at the default info level.
+func parseEntry(line string) Entry {
+	e := Entry{Level: "INFO", Raw: line}
+	rest := line
+	for {
+		rest = strings.TrimLeft(rest, " \t")
+		if rest == "" {
+			break
+		}
+		eq := strings.IndexByte(rest, '=')
+		if eq <= 0 || strings.ContainsAny(rest[:eq], " \t") {
+			if e.Msg == "" {
+				e.Msg = rest
+			} else {
+				e.Msg += " " + rest
+			}
+			break
+		}
+		key := rest[:eq]
+		rest = rest[eq+1:]
+		var val string
+		if strings.HasPrefix(rest, `"`) {
+			end := 1
+			for end < len(rest) {
+				if rest[end] == '\\' {
+					end += 2
+					continue
+				}
+				if rest[end] == '"' {
+					end++
+					break
+				}
+				end++
+			}
+			if end > len(rest) {
+				end = len(rest)
+			}
+			raw := rest[:end]
+			rest = rest[end:]
+			if unq, err := strconv.Unquote(raw); err == nil {
+				val = unq
+			} else {
+				val = strings.Trim(raw, `"`)
+			}
+		} else if sp := strings.IndexAny(rest, " \t"); sp >= 0 {
+			val = rest[:sp]
+			rest = rest[sp+1:]
+		} else {
+			val = rest
+			rest = ""
+		}
+		switch key {
+		case "time":
+			if t, err := time.Parse(time.RFC3339Nano, val); err == nil {
+				e.Time = t
+			}
+		case "level":
+			e.Level = strings.ToUpper(val)
+		case "msg":
+			e.Msg = val
+		default:
+			e.Attrs = append(e.Attrs, Attr{Key: key, Value: val})
+		}
+	}
+	return e
+}
+
+// Entries returns a snapshot of the buffered lines parsed into entries.
+func (b *Buffer) Entries() []Entry {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return append([]Entry(nil), b.entries...)
 }
 
 // String returns the buffered lines joined by newlines.
@@ -75,6 +181,7 @@ func (b *Buffer) Clear() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.lines = nil
+	b.entries = nil
 	b.part = ""
 }
 

@@ -29,7 +29,7 @@ func (p PeerPolicy) Verify(rawCerts [][]byte, _ [][]*x509.Certificate) error {
 	if len(rawCerts) == 0 { return fmt.Errorf("peer did not present a certificate") }
 	sum := sha256.Sum256(rawCerts[0])
 	fp := strings.ToUpper(hex.EncodeToString(sum[:]))
-	if p.Log != nil { p.Log.Info("peer tls fingerprint", "fingerprint", FormatFingerprintColumns(fp)) }
+	if p.Log != nil { p.Log.Debug("peer tls fingerprint", "fingerprint", FormatFingerprintColumns(fp)) }
 	if !p.Check { return nil }
 	if p.Database.IsTrusted(fp) { return nil }
 	if p.TrustPrompt != nil && !p.TrustPrompt(fp) {

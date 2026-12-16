@@ -910,7 +910,7 @@ func (s *Server) applyRemoteClipboard(id uint8, clip *protocol.Clipboard) {
 		}
 	}
 	s.clipboardMu.Unlock()
-	s.log.Info("remote clipboard applied", "id", id, "bytes", len(clip.Get(0)))
+	s.log.Debug("remote clipboard applied", "id", id, "bytes", len(clip.Get(0)))
 	for f := uint32(0); f < protocol.TotalFormats; f++ {
 		if clip.Has(f) {
 			_ = s.opts.Input.SetClipboard(f, clip.Get(f))
@@ -980,7 +980,7 @@ func (s *Server) clipboardLoop(ch <-chan uint32) {
 			if same {
 				continue
 			}
-			s.log.Info("local clipboard changed", "id", id, "bytes", len(data))
+			s.log.Debug("local clipboard changed", "id", id, "bytes", len(data))
 			clip := &protocol.Clipboard{}
 			clip.Set(id, data)
 			if s.primary != nil {
@@ -1288,7 +1288,7 @@ func (s *Server) handleSecondaryExit(active *Client, shape image.Rectangle, pos 
 	s.remotePos = pt
 	s.remoteFX, s.remoteFY = float64(pt.X), float64(pt.Y)
 	s.posMu.Unlock()
-	s.log.Info("secondary cursor hit unlinked edge", "client", active.Name, "dir", exitDir.Name(), "x", pt.X, "y", pt.Y)
+	s.log.Debug("secondary cursor hit unlinked edge", "client", active.Name, "dir", exitDir.Name(), "x", pt.X, "y", pt.Y)
 	active.send(protocol.MouseMove(int32(pt.X), int32(pt.Y)))
 }
 
@@ -1374,7 +1374,7 @@ func (s *Server) onPrimaryMove(x, y int) {
 	if dest == nil || dest.primary {
 		return
 	}
-	s.log.Info("primary edge crossing", "dir", dir.Name(), "pos", pos, "neighbor", name, "mapped", mapped)
+	s.log.Debug("primary edge crossing", "dir", dir.Name(), "pos", pos, "neighbor", name, "mapped", mapped)
 	shape := dest.shape()
 	if shape.Empty() {
 		shape = image.Rect(0, 0, 1920, 1080)

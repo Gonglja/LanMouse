@@ -8,6 +8,7 @@ import (
 
 	"github.com/Gonglja/LanMouse/internal/filetransfer"
 	"github.com/Gonglja/LanMouse/internal/hotkey"
+	"github.com/Gonglja/LanMouse/internal/logging"
 	"github.com/Gonglja/LanMouse/internal/version"
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -1380,26 +1381,94 @@ func (a *App) securityView() {
 	})
 }
 
+// logLevelColor tints a log level label the same way the theme colors
+// statuses: errors in danger, warnings in warning, debug quiet, info in
+// the accent.
+func logLevelColor(level string) s.Color {
+	switch logLevelRank(level) {
+	case 0:
+		return s.Palette.TextMuted
+	case 2:
+		return s.Palette.Warning
+	case 3:
+		return s.Palette.Danger
+	default:
+		return s.Palette.Accent
+	}
+}
+
+// logRow renders one log entry as a single monospace line: muted time, a
+// colored level, the message and its muted key=value attributes.
+func (a *App) logRow(e logging.Entry) {
+	mono := s.Of(s.Font("monospace"), s.FontSize(12))
+	ui.Row().Style(s.Of(s.Width(s.Fill), s.Height(24), s.Direction(s.Horizontal), s.Gap(10), s.Align(s.Center))).Children(func() {
+		ui.Text(logEntryTime(e)).Style(mono, s.TextColor(s.Palette.TextMuted), s.Width(62), s.NoShrink(true), s.SingleLine(true))
+		ui.Text(fmt.Sprintf("%-5s", logLevelText(e.Level))).Style(mono, s.FontWeight(s.Bold), s.TextColor(logLevelColor(e.Level)), s.Width(42), s.NoShrink(true), s.SingleLine(true))
+		ui.RichText(func() {
+			ui.Text(logOneLine(e.Msg))
+			for _, at := range e.Attrs {
+				ui.Text("  " + at.Key + "=" + logOneLine(at.Value)).Style(s.TextColor(s.Palette.TextMuted))
+			}
+		}).Style(mono, s.MaxLines(1), s.Grow(1), s.MinWidth(0))
+	})
+}
+
 func (a *App) logsView() {
-	card(tr("Core log"), func() {
-		path := tr("in-memory buffer")
-		if a.logPath != "" {
-			path = a.logPath
-		}
-		ui.Text(tr("Live log output from the in-process core. File: ") + path).Style(mutedStyle)
-		ui.TextArea(a.logText).ReadOnly(true).Lines(18, 30).Label(tr("Core log")).Style(s.Of(s.Width(s.Fill), s.Grow(1), s.MinHeight(320), monoStyle))
-		ui.Row().Style(rowStyle).Children(func() {
+	ui.Column().Style(cardStyle).Children(func() {
+		ui.Row().Style(s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center))).Children(func() {
+			ui.Text(tr("Running log")).Style(headingStyle)
+			ui.Spacer()
+			ui.SelectNamed(a.logFilter, logFilterLevels, logFilterName).
+				Label(tr("Filter by level")).
+				Style(s.Of(s.Width(120), s.NoShrink(true))).
+				OnChange(a.setLogEntries)
 			secondaryAction(tr("Copy log"), nil, func() {
-				mygo.Clipboard.WriteText(a.logText.Peek())
+				mygo.Clipboard.WriteText(a.visibleLogText())
 				a.notice.Set(tr("Log copied to the system clipboard."))
 			})
+			secondaryAction(tr("Export log"), nil, func() {
+				text := a.visibleLogText()
+				go a.exportLog(text)
+			})
 			dangerAction(tr("Clear log"), func() {
-				a.logBuf.Clear()
-				a.logText.Set("")
+				a.clearLogs()
 				a.notice.Set(tr("Log buffer cleared."))
 			})
-			secondaryAction(tr("Refresh"), nil, func() { a.logText.Set(a.logBuf.String()) })
-			ui.Text(a.notice).Style(s.Grow(1), mutedStyle)
 		})
+		logBox := s.Of(s.Width(s.Fill), s.Height(360), s.Padding(8, 10), s.Radius(12), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+		ui.Show(func() bool { return len(a.logEntries.Get()) == 0 }, func() {
+			ui.Column().Style(s.Of(logBox, s.Align(s.Center), s.Justify(s.Center))).Children(func() {
+				ui.Text(tr("No log entries to show.")).Style(mutedStyle)
+			})
+		}, func() {
+			a.logList = ui.List(a.logEntries, func(e logging.Entry) uint64 { return e.Seq }, func(e logging.Entry, _ ui.ListRow) {
+				a.logRow(e)
+			}).RowHeight(24).Label(tr("Core log")).Style(logBox)
+			if a.autoScroll.Peek() {
+				a.logList.FollowEnd()
+			}
+		})
+		ui.Row().Style(s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(10), s.Align(s.Center))).Children(func() {
+			if a.logPath != "" {
+				ui.Text(tr("Logs are also written to ") + a.logPath).Style(smallStyle)
+			} else {
+				ui.Text(tr("Logs are kept in memory for this session only.")).Style(smallStyle)
+			}
+			ui.Spacer()
+			ui.Text(tr("Auto-scroll")).Style(mutedStyle)
+			sw := ui.Switch(a.autoScroll, "").Label(tr("Auto-scroll"))
+			sw.OnChange(func() {
+				if a.logList == nil || !a.logList.Valid() {
+					return
+				}
+				if a.autoScroll.Peek() {
+					a.logList.FollowEnd()
+					a.logList.ScrollToEnd()
+				} else {
+					a.logList.HoldPlace()
+				}
+			})
+		})
+		ui.Text(a.notice).Style(smallStyle)
 	})
 }
