@@ -5,7 +5,7 @@ import "runtime"
 
 // Version is the product version. Release builds override it at link time
 // with -ldflags "-X github.com/lan-mouse/lan-mouse/internal/version.Version=<v>".
-var Version = "1.0.0"
+var Version = "1.1.0"
 
 // DisplayVersion is the version banner shown by the CLI tools.
 var DisplayVersion = Version + " (" + runtime.GOOS + "/" + runtime.GOARCH + ")"

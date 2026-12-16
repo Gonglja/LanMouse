@@ -3,7 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val appVersionName = (project.findProperty("lanmouseVersionName") as String?) ?: "0.1.0"
+val appVersionName = (project.findProperty("lanmouseVersionName") as String?) ?: "1.1.0"
 val appVersionCode = (project.findProperty("lanmouseVersionCode") as String?)?.toIntOrNull() ?: 1
 val releaseKeystore = System.getenv("ANDROID_KEYSTORE_PATH")
 
