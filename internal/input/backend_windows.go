@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"image"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -103,9 +102,9 @@ type WindowsBackend struct {
 	// follows the active input desktop (Default or Winlogon secure desktop).
 	injector *desktopInjector
 	// Optional SYSTEM helper process for injecting into the secure desktop.
-	helperMu       sync.Mutex
-	helper         *inputHelperClient
-	helperNextTry  time.Time
+	helperMu      sync.Mutex
+	helper        *inputHelperClient
+	helperNextTry time.Time
 }
 
 // newWindowsBackend creates the Windows input backend.
@@ -504,9 +503,6 @@ func (b *WindowsBackend) ClipboardFiles() ([]string, error) {
 	paths, err := decodeHDrop(buf)
 	if err != nil {
 		return nil, err
-	}
-	for i := range paths {
-		paths[i] = strings.TrimSpace(paths[i])
 	}
 	return paths, nil
 }

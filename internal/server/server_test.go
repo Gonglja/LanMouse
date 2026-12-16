@@ -1,13 +1,18 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"net"
+	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/lan-mouse/lan-mouse/internal/config"
+	"github.com/lan-mouse/lan-mouse/internal/fileclip"
 	"github.com/lan-mouse/lan-mouse/internal/input"
 	"github.com/lan-mouse/lan-mouse/internal/logging"
 	"github.com/lan-mouse/lan-mouse/internal/protocol"
@@ -335,6 +340,83 @@ func TestOptionsAdvertiseFileClipboard(t *testing.T) {
 	}
 }
 
+func TestOptionsDisableFileClipboardWhenClipboardDisabled(t *testing.T) {
+	cfg := serverconfig.New()
+	_ = cfg.AddComputer("client1")
+	s := New(Options{Config: cfg, Settings: config.New(), Input: input.NewNoop(), Log: logging.New("error", ""), Port: 0, ListenAddr: "127.0.0.1:0", ClipboardEnabled: false, MaxClipboardKB: 3072})
+	if err := s.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Stop() })
+	conn, err := net.Dial("tcp", s.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+	p, err := protocol.ReadPacket(conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, _, _, _ := protocol.ParseHello(p)
+	if err := protocol.WritePacket(conn, protocol.HelloBack(name, 1, 8, "client1")); err != nil {
+		t.Fatal(err)
+	}
+	if err := protocol.WritePacket(conn, protocol.Info(0, 0, 1920, 1080, 0, 960, 540)); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		p, err = protocol.ReadPacket(conn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if protocol.Code(p) == "DSOP" {
+			break
+		}
+	}
+	opts, err := protocol.ParseOptions(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts[protocol.OptionClipboardFileTransfer] != 0 {
+		t.Fatalf("FCLP must be 0 when clipboard sharing is disabled: %v", opts)
+	}
+}
+
+func TestStartPreservesClipboardFiles(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "1-1", "keep.txt")
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := serverconfig.New()
+	s := New(Options{Config: cfg, Settings: config.New(), Input: input.NewNoop(), Log: logging.New("error", ""), Port: 0, ListenAddr: "127.0.0.1:0", ClipboardEnabled: true, ClipboardFilesDir: dir})
+	if err := s.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Stop() })
+	if _, err := os.Stat(file); err != nil {
+		t.Fatalf("existing clipboard file removed at server start: %v", err)
+	}
+}
+
+func TestPeerCancelStopsServerOutgoingFileSend(t *testing.T) {
+	c := &Client{Name: "cli"}
+	c.setOutFileID(42)
+	gen := c.nextFileGen()
+	c.cancelOutgoingFile(7)
+	if !c.fileGenCurrent(gen) {
+		t.Fatal("unrelated cancel stopped server outgoing transfer")
+	}
+	c.cancelOutgoingFile(42)
+	if c.fileGenCurrent(gen) {
+		t.Fatal("peer cancel did not stop server outgoing transfer")
+	}
+}
+
 func TestOversizeClipboardDoesNotDisconnectClient(t *testing.T) {
 	s := testServer(t) // MaxClipboardKB = 3072 (3 MiB)
 	conn, err := net.Dial("tcp", s.Addr().String())
@@ -376,5 +458,156 @@ func TestOversizeClipboardDoesNotDisconnectClient(t *testing.T) {
 		if protocol.Code(p) == protocol.MsgDInfo {
 			return
 		}
+	}
+}
+
+type recordConn struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (c *recordConn) Read([]byte) (int, error)         { return 0, io.EOF }
+func (c *recordConn) Close() error                     { return nil }
+func (c *recordConn) LocalAddr() net.Addr              { return nil }
+func (c *recordConn) RemoteAddr() net.Addr             { return nil }
+func (c *recordConn) SetDeadline(time.Time) error      { return nil }
+func (c *recordConn) SetReadDeadline(time.Time) error  { return nil }
+func (c *recordConn) SetWriteDeadline(time.Time) error { return nil }
+func (c *recordConn) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.buf.Write(p)
+}
+
+func waitForServerFile(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for server file transfer state")
+}
+
+func TestServerFileTransferProgressAndCancel(t *testing.T) {
+	s := New(Options{Config: serverconfig.New(), Settings: config.New(), Input: input.NewNoop(), Log: logging.New("error", ""), ClipboardEnabled: true, MaxClipboardFileKB: 1024, ClipboardFilesDir: t.TempDir()})
+	src := t.TempDir()
+	big := make([]byte, 3*protocol.FileChunkSize)
+	if err := os.WriteFile(filepath.Join(src, "big.bin"), big, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := fileclip.TakeSnapshot([]string{filepath.Join(src, "big.bin")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverConn, clientConn := net.Pipe()
+	defer serverConn.Close()
+	defer clientConn.Close()
+	c := &Client{Name: "cli", Conn: serverConn}
+	s.clientsMu.Lock()
+	s.clients["cli"] = c
+	s.clientsMu.Unlock()
+	s.startFileSend(c, snap)
+
+	if err := clientConn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	p, err := protocol.ReadPacket(clientConn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start, err := protocol.ParseDFTR(p)
+	if err != nil || start.Kind != protocol.FileTransferStart {
+		t.Fatalf("start = %+v err=%v", start, err)
+	}
+	id := start.TransferID
+	waitForServerFile(t, func() bool {
+		list := s.FileTransfers()
+		return len(list) == 1 && list[0].ID == id && list[0].Direction == fileclip.DirectionSend && list[0].State == fileclip.TransferActive && list[0].Total == snap.Total
+	})
+	// Read the first chunk so the sender blocks on the second chunk.
+	if _, err := protocol.ReadPacket(clientConn); err != nil {
+		t.Fatal(err)
+	}
+	waitForServerFile(t, func() bool {
+		list := s.FileTransfers()
+		return len(list) == 1 && list[0].Done == protocol.FileChunkSize
+	})
+	if !s.CancelFileTransfer(id) {
+		t.Fatal("CancelFileTransfer returned false")
+	}
+	waitForServerFile(t, func() bool {
+		list := s.FileTransfers()
+		return len(list) == 1 && list[0].State == fileclip.TransferCanceled
+	})
+	// Drain until the sender's DFTR Cancel arrives.
+	sawCancel := false
+	for i := 0; i < 8; i++ {
+		p, err := protocol.ReadPacket(clientConn)
+		if err != nil {
+			break
+		}
+		msg, err := protocol.ParseDFTR(p)
+		if err == nil && msg.Kind == protocol.FileTransferCancel && msg.TransferID == id {
+			sawCancel = true
+			break
+		}
+	}
+	if !sawCancel {
+		t.Fatal("sender did not send DFTR Cancel after cancel")
+	}
+}
+
+func TestServerCancelReceiveSendsCancel(t *testing.T) {
+	s := New(Options{Config: serverconfig.New(), Settings: config.New(), Input: input.NewNoop(), Log: logging.New("error", ""), ClipboardEnabled: true, MaxClipboardFileKB: 1024, ClipboardFilesDir: t.TempDir()})
+	conn := &recordConn{}
+	c := &Client{Name: "cli", Conn: conn}
+	s.clientsMu.Lock()
+	s.clients["cli"] = c
+	s.clientsMu.Unlock()
+	base := filepath.Join(s.opts.ClipboardFilesDir, safeConnDir("cli"))
+	c.fileReceiver = fileclip.NewReceiver(base, s.fileLimitBytes())
+	c.fileReceiver.OnStart = func(id uint32, total uint64, fileCount int) {
+		s.fileTracker.Start(id, fileclip.DirectionReceive, "cli", total, fileCount)
+	}
+	c.fileReceiver.OnProgress = func(id uint32, done, total uint64, current string, fileIndex int) {
+		s.fileTracker.Update(id, fileclip.DirectionReceive, done, current, fileIndex)
+	}
+	start := protocol.FileStartMessage(21, 4, []protocol.FileEntry{{Path: "part.bin", Size: 4}})
+	if ev := c.fileReceiver.Handle(start); ev.Err != nil {
+		t.Fatalf("start failed: %+v", ev)
+	}
+	if ev := c.fileReceiver.Handle(protocol.FileChunkMessage(21, 0, 0, []byte("xx"))); ev.Err != nil {
+		t.Fatalf("chunk failed: %+v", ev)
+	}
+	waitForServerFile(t, func() bool {
+		p, ok := s.fileTracker.Lookup(21)
+		return ok && p.State == fileclip.TransferActive && p.Done == 2
+	})
+	if !s.CancelFileTransfer(21) {
+		t.Fatal("CancelFileTransfer returned false")
+	}
+	waitForServerFile(t, func() bool {
+		p, ok := s.fileTracker.Lookup(21)
+		return ok && p.State == fileclip.TransferCanceled
+	})
+	conn.mu.Lock()
+	raw := append([]byte(nil), conn.buf.Bytes()...)
+	conn.mu.Unlock()
+	p, err := protocol.ReadPacket(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("read cancel packet: %v", err)
+	}
+	msg, err := protocol.ParseDFTR(p)
+	if err != nil || msg.Kind != protocol.FileTransferCancel || msg.TransferID != 21 {
+		t.Fatalf("cancel message = %+v err=%v", msg, err)
+	}
+	if entries, _ := os.ReadDir(base); len(entries) != 0 {
+		t.Fatalf("canceled partial dir not cleaned: %v", entries)
+	}
+	if s.CancelFileTransfer(21) {
+		t.Fatal("canceling finished transfer should return false")
 	}
 }

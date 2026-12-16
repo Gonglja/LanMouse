@@ -264,26 +264,23 @@ func TestClipboardFileTransferBothDirectionsTCP(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Server -> client.
+	// Server -> client. Copying a folder must paste back as that folder.
 	srvInput.localCopyFiles([]string{src})
 	waitFor(t, "server files on client", func() bool {
 		files, _ := cliInput.snapshotFiles()
-		return len(files) == 2
+		return len(files) == 1
 	})
 	cliFiles, _ := cliInput.snapshotFiles()
-	got := map[string][]byte{}
-	for _, p := range cliFiles {
-		data, err := os.ReadFile(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got[filepath.Base(p)] = data
+	if filepath.Base(cliFiles[0]) != filepath.Base(src) {
+		t.Fatalf("top-level folder = %q, want %q", filepath.Base(cliFiles[0]), filepath.Base(src))
 	}
-	if string(got["big.bin"]) != string(big) {
-		t.Fatalf("big.bin content mismatch: got %d bytes want %d", len(got["big.bin"]), len(big))
+	bigData, err := os.ReadFile(filepath.Join(cliFiles[0], "big.bin"))
+	if err != nil || string(bigData) != string(big) {
+		t.Fatalf("big.bin content mismatch: got %d bytes want %d (err=%v)", len(bigData), len(big), err)
 	}
-	if string(got["note.txt"]) != "hello file clipboard" {
-		t.Fatalf("note.txt content = %q", got["note.txt"])
+	noteData, err := os.ReadFile(filepath.Join(cliFiles[0], "dir", "sub", "note.txt"))
+	if err != nil || string(noteData) != "hello file clipboard" {
+		t.Fatalf("note.txt content = %q err=%v", noteData, err)
 	}
 
 	// Client -> server.
@@ -295,10 +292,10 @@ func TestClipboardFileTransferBothDirectionsTCP(t *testing.T) {
 	cliInput.localCopyFiles([]string{src2})
 	waitFor(t, "client files on server", func() bool {
 		files, sets := srvInput.snapshotFiles()
-		return sets > beforeServerSets && len(files) == 1 && filepath.Base(files[0]) == "from-client.txt"
+		return sets > beforeServerSets && len(files) == 1 && filepath.Base(files[0]) == filepath.Base(src2)
 	})
 	srvFiles, _ := srvInput.snapshotFiles()
-	data, err := os.ReadFile(srvFiles[0])
+	data, err := os.ReadFile(filepath.Join(srvFiles[0], "from-client.txt"))
 	if err != nil || string(data) != "client file" {
 		t.Fatalf("server installed file = %q err=%v", data, err)
 	}
@@ -407,7 +404,7 @@ func TestClipboardFileTransferQUIC(t *testing.T) {
 		return sets > before && len(files) == 1
 	})
 	files, _ := cliInput.snapshotFiles()
-	data, err := os.ReadFile(files[0])
+	data, err := os.ReadFile(filepath.Join(files[0], "quic.txt"))
 	if err != nil || string(data) != "over quic" {
 		t.Fatalf("QUIC file content = %q err=%v", data, err)
 	}

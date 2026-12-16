@@ -51,6 +51,12 @@ func tr(s string) string {
 }
 
 var zhHans = map[string]string{
+	"File transfers":     "文件传输",
+	"Sending to %s":      "发送到 %s",
+	"Receiving from %s":  "接收自 %s",
+	"Transfer completed": "传输完成",
+	"Transfer canceled":  "传输已取消",
+	"Transfer failed":    "传输失败",
 	// General / navigation
 	"Client":            "客户端",
 	"Server":            "服务器",

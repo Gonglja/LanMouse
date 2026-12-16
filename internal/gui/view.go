@@ -8,30 +8,33 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/lan-mouse/lan-mouse/internal/fileclip"
 	"github.com/lan-mouse/lan-mouse/internal/hotkey"
 	"github.com/lan-mouse/lan-mouse/internal/version"
 )
 
 var (
-	rootStyle     = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Direction(s.Horizontal))
-	sidebarStyle  = s.Of(s.Width(168), s.Height(s.Fill), s.Padding(10), s.Gap(10), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
-	mainStyle     = s.Of(s.Grow(1), s.Height(s.Fill), s.Direction(s.Vertical), s.Background(s.Palette.Background))
-	topBarStyle   = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Padding(10, 16), s.Gap(10), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
-	scrollStyle   = s.Of(s.Width(s.Fill), s.Grow(1), s.Padding(16))
-	contentStyle  = s.Of(s.Width(s.Fill), s.Gap(14))
-	cardStyle     = s.Of(s.Width(s.Fill), s.Padding(16), s.Gap(10), s.Radius(10), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
-	rowStyle      = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center))
-	rowWrapStyle  = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Wrap(true))
-	stepBtnStyle  = s.Of(s.Width(32), s.Padding(0), s.Justify(s.Center))
-	titleStyle    = s.Of(s.FontSize(22), s.FontWeight(s.Bold))
-	headingStyle  = s.Of(s.FontSize(16), s.FontWeight(s.Bold))
-	mutedStyle    = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-	smallStyle    = s.Of(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
-	sectionStyle  = s.Of(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted))
-	statusPill    = s.Of(s.Direction(s.Horizontal), s.Gap(7), s.Align(s.Center), s.Padding(7, 12), s.Radius(999), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
-	gridCellStyle = s.Of(s.Grow(1), s.Padding(10), s.Gap(6), s.Radius(8), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
-	dragCardStyle = s.Of(s.Width(s.Fill), s.Padding(10), s.Gap(4), s.Radius(8), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Cursor(s.CursorGrab))
-	monoStyle     = s.Of(s.Font("monospace"), s.FontSize(12))
+	rootStyle        = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Direction(s.Horizontal))
+	sidebarStyle     = s.Of(s.Width(168), s.Height(s.Fill), s.Padding(10), s.Gap(10), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+	mainStyle        = s.Of(s.Grow(1), s.Height(s.Fill), s.Direction(s.Vertical), s.Background(s.Palette.Background))
+	topBarStyle      = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Padding(10, 16), s.Gap(10), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+	scrollStyle      = s.Of(s.Width(s.Fill), s.Grow(1), s.Padding(16))
+	contentStyle     = s.Of(s.Width(s.Fill), s.Gap(14))
+	cardStyle        = s.Of(s.Width(s.Fill), s.Padding(16), s.Gap(10), s.Radius(10), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+	rowStyle         = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center))
+	rowWrapStyle     = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Wrap(true))
+	stepBtnStyle     = s.Of(s.Width(32), s.Padding(0), s.Justify(s.Center))
+	titleStyle       = s.Of(s.FontSize(22), s.FontWeight(s.Bold))
+	headingStyle     = s.Of(s.FontSize(16), s.FontWeight(s.Bold))
+	mutedStyle       = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+	smallStyle       = s.Of(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+	sectionStyle     = s.Of(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted))
+	statusPill       = s.Of(s.Direction(s.Horizontal), s.Gap(7), s.Align(s.Center), s.Padding(7, 12), s.Radius(999), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+	gridCellStyle    = s.Of(s.Grow(1), s.Padding(10), s.Gap(6), s.Radius(8), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+	dragCardStyle    = s.Of(s.Width(s.Fill), s.Padding(10), s.Gap(4), s.Radius(8), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Cursor(s.CursorGrab))
+	monoStyle        = s.Of(s.Font("monospace"), s.FontSize(12))
+	transferBarStyle = s.Of(s.Width(s.Fill), s.Padding(10, 16), s.Gap(8), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+	transferRowStyle = s.Of(s.Width(s.Fill), s.Direction(s.Vertical), s.Gap(4))
 
 	// The role switch is a segmented control: a recessed track holding two
 	// equal segments that share its width, so neither can spill past the
@@ -249,6 +252,36 @@ func card(title string, body func()) {
 			ui.Text(title).Style(headingStyle)
 		}
 		body()
+	})
+}
+
+func (a *App) transferBar() {
+	ui.Show(func() bool { return len(a.transfers.Get()) > 0 }, func() {
+		ui.Column().Style(transferBarStyle).Children(func() {
+			ui.Text(tr("File transfers")).Style(sectionStyle)
+			ui.For(a.transfers, func(p fileclip.Progress) string {
+				return fmt.Sprintf("%s:%d", p.Direction, p.ID)
+			}, func(p fileclip.Progress) {
+				a.transferRow(p)
+			})
+		})
+	})
+}
+
+func (a *App) transferRow(p fileclip.Progress) {
+	ui.Column().Style(transferRowStyle).Children(func() {
+		ui.Row().Style(s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8))).Children(func() {
+			ui.Text(transferDirectionLabel(p)).Style(s.Of(s.FontSize(12), s.FontWeight(s.Medium)))
+			ui.Text(transferDetailLabel(p)).Style(smallStyle)
+			ui.Spacer()
+			if p.Current != "" && p.State == fileclip.TransferActive {
+				ui.Text(p.Current).Style(smallStyle).Style(s.SingleLine(true))
+			}
+			if p.State == fileclip.TransferActive {
+				secondaryAction(tr("Cancel"), nil, func() { a.cancelTransfer(p.ID) })
+			}
+		})
+		ui.ProgressBar(func() float64 { return transferPercent(p) }).Style(s.Of(s.Width(s.Fill), s.Height(8))).Label(tr("File transfers"))
 	})
 }
 

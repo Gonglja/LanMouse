@@ -19,6 +19,7 @@ import (
 	"github.com/lan-mouse/lan-mouse/app"
 	"github.com/lan-mouse/lan-mouse/internal/autostart"
 	"github.com/lan-mouse/lan-mouse/internal/config"
+	"github.com/lan-mouse/lan-mouse/internal/fileclip"
 	"github.com/lan-mouse/lan-mouse/internal/layout"
 	"github.com/lan-mouse/lan-mouse/internal/logging"
 	"github.com/lan-mouse/lan-mouse/internal/protocol"
@@ -40,12 +41,13 @@ type gridCell struct {
 }
 
 type snapshot struct {
-	running bool
-	status  string
-	detail  string
-	clients string
-	active  string
-	logs    string
+	running   bool
+	status    string
+	detail    string
+	clients   string
+	active    string
+	logs      string
+	transfers []fileclip.Progress
 }
 
 // App is the MyGo application state and the in-process Lan Mouse core controller.
@@ -128,6 +130,7 @@ type App struct {
 	clientsText       *ui.Signal[string]
 	activeText        *ui.Signal[string]
 	logText           *ui.Signal[string]
+	transfers         *ui.Signal[[]fileclip.Progress]
 	notice            *ui.Signal[string]
 	fingerprint       *ui.Signal[string]
 	certArt           *ui.Signal[string]
@@ -270,6 +273,7 @@ func (a *App) initSignals() {
 	a.clientsText = ui.NewSignal(tr("No clients connected."))
 	a.activeText = ui.NewSignal("")
 	a.logText = ui.NewSignal("")
+	a.transfers = ui.NewSignalFunc([]fileclip.Progress(nil), nil)
 	a.notice = ui.NewSignal("")
 	a.fingerprint = ui.NewSignal("")
 	a.certArt = ui.NewSignal("")
@@ -1234,7 +1238,7 @@ func (a *App) computeSnapshot() snapshot {
 		st = core.Status()
 	}
 	a.mu.Unlock()
-	s := snapshot{running: st.Running, logs: a.logBuf.String()}
+	s := snapshot{running: st.Running, logs: a.logBuf.String(), transfers: st.FileTransfers}
 	remote := strings.TrimSpace(a.manager.Values.GetDefaulted(config.KeyClientRemoteHost))
 	port := a.manager.Values.GetDefaulted(config.KeyCorePort)
 	if !st.Running {
@@ -1281,6 +1285,22 @@ func (a *App) computeSnapshot() snapshot {
 	return s
 }
 
+func (a *App) cancelTransfer(id uint32) {
+	a.mu.Lock()
+	core := a.core
+	a.mu.Unlock()
+	if core == nil {
+		return
+	}
+	if core.Server != nil {
+		core.Server.CancelFileTransfer(id)
+		return
+	}
+	if core.Client != nil {
+		core.Client.CancelFileTransfer(id)
+	}
+}
+
 func (a *App) refreshSnapshot() {
 	s := a.computeSnapshot()
 	a.snapMu.Lock()
@@ -1301,6 +1321,7 @@ func (a *App) applySnapshot(s snapshot) {
 	a.clientsText.Set(s.clients)
 	a.activeText.Set(s.active)
 	a.logText.Set(s.logs)
+	a.transfers.Set(s.transfers)
 }
 
 func (a *App) pushSnapshot() {

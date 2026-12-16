@@ -13,6 +13,7 @@ import (
 
 	"github.com/lan-mouse/lan-mouse/internal/client"
 	"github.com/lan-mouse/lan-mouse/internal/config"
+	"github.com/lan-mouse/lan-mouse/internal/fileclip"
 	"github.com/lan-mouse/lan-mouse/internal/hotkey"
 	"github.com/lan-mouse/lan-mouse/internal/input"
 	"github.com/lan-mouse/lan-mouse/internal/ipc"
@@ -70,6 +71,7 @@ type Status struct {
 	Connected     bool
 	Address       string
 	ProtocolMinor uint16
+	FileTransfers []fileclip.Progress
 }
 
 // Status returns a point-in-time snapshot of the core.
@@ -84,9 +86,11 @@ func (c *Core) Status() Status {
 		if a := c.Server.Addr(); a != nil {
 			st.Address = a.String()
 		}
+		st.FileTransfers = c.Server.FileTransfers()
 	} else if c.Client != nil {
 		st.Connected = c.Client.Connected()
 		st.ProtocolMinor = c.Client.Version()
+		st.FileTransfers = c.Client.FileTransfers()
 	}
 	return st
 }

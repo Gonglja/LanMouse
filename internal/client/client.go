@@ -45,6 +45,7 @@ type Client struct {
 	mu                 sync.Mutex
 	writeMu            sync.Mutex
 	conn               net.Conn
+	peerAddr           string
 	closed             bool
 	version            uint16
 	active             bool
@@ -67,9 +68,11 @@ type Client struct {
 	sentFileCap         bool
 	lastFileSig         string
 	fileGen             uint64
+	fileOutID           uint32
 	fileMu              sync.Mutex
 	fileSendMu          sync.Mutex
 	fileReceiver        *fileclip.Receiver
+	fileTracker         *fileclip.Tracker
 }
 
 func (c *Client) nextFileGen() uint64 {
@@ -82,6 +85,42 @@ func (c *Client) fileGenCurrent(gen uint64) bool {
 	c.fileMu.Lock()
 	defer c.fileMu.Unlock()
 	return c.fileGen == gen
+}
+
+func (c *Client) setOutFileID(id uint32) {
+	c.fileMu.Lock()
+	c.fileOutID = id
+	c.fileMu.Unlock()
+}
+
+func (c *Client) clearOutFileID(id uint32) {
+	c.fileMu.Lock()
+	if c.fileOutID == id {
+		c.fileOutID = 0
+	}
+	c.fileMu.Unlock()
+}
+
+// cancelOutgoingFile stops the active outbound transfer when the peer rejects
+// or cancels it. It reports whether a matching transfer was active.
+func (c *Client) cancelOutgoingFile(id uint32) bool {
+	c.fileMu.Lock()
+	defer c.fileMu.Unlock()
+	if c.fileOutID != 0 && (id == 0 || c.fileOutID == id) {
+		c.fileOutID = 0
+		c.fileGen++
+		return true
+	}
+	return false
+}
+
+func (c *Client) peerLabel() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.peerAddr == "" {
+		return "server"
+	}
+	return c.peerAddr
 }
 
 // New creates a client.
@@ -120,7 +159,14 @@ func New(opts Options) *Client {
 		localFileLimit: uint64(opts.ClipboardFileLimitKB) * 1024,
 	}
 	c.clipboardAssembler.Limit = protocol.MaxClipboardSize
+	c.fileTracker = fileclip.NewTracker()
 	c.fileReceiver = fileclip.NewReceiver(opts.ClipboardFilesDir, c.localFileLimit)
+	c.fileReceiver.OnStart = func(id uint32, total uint64, fileCount int) {
+		c.fileTracker.Start(id, fileclip.DirectionReceive, c.peerLabel(), total, fileCount)
+	}
+	c.fileReceiver.OnProgress = func(id uint32, done, total uint64, current string, fileIndex int) {
+		c.fileTracker.Update(id, fileclip.DirectionReceive, done, current, fileIndex)
+	}
 	return c
 }
 
@@ -190,6 +236,7 @@ func (c *Client) connectOnce() error {
 		}
 		c.mu.Lock()
 		c.conn = conn
+		c.peerAddr = addr
 		c.mu.Unlock()
 		c.log.Info("connected to server", "address", addr, "transport", transportName)
 		err = c.serve(conn)
@@ -255,6 +302,13 @@ func (c *Client) serve(conn net.Conn) error {
 	defer conn.Close()
 	connDone := make(chan struct{})
 	defer close(connDone)
+	defer func() {
+		if c.fileReceiver != nil {
+			c.fileReceiver.Close()
+		}
+		c.fileTracker.FinishActive(fileclip.DirectionReceive, "", fileclip.TransferCanceled, "disconnected")
+		c.fileTracker.FinishActive(fileclip.DirectionSend, "", fileclip.TransferCanceled, "disconnected")
+	}()
 	// Receive server hello.
 	payload, err := protocol.ReadPacket(conn)
 	if err != nil {
@@ -350,6 +404,19 @@ func (c *Client) sequenceValue() uint32 { c.mu.Lock(); defer c.mu.Unlock(); retu
 
 func (c *Client) clipboardAllowed() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.clipboardEnabled }
 
+func (c *Client) fileClipboardAllowed() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.clipboardEnabled && c.fileTransferEnabled
+}
+
+// supportsFileClipboard reports whether the local backend can install file
+// clipboards. Backends that cannot (e.g. Android) must not advertise CFTR.
+func (c *Client) supportsFileClipboard() bool {
+	_, ok := c.opts.Input.(input.FileClipboard)
+	return ok
+}
+
 func (c *Client) watchClipboard(conn net.Conn, done <-chan struct{}) {
 	if c.Version() < 6 {
 		return
@@ -430,9 +497,6 @@ func (c *Client) handleLocalFiles(conn net.Conn, files []string) {
 	sig := fileclip.Signature(files)
 	c.mu.Lock()
 	same := sig == c.lastFileSig
-	if !same {
-		c.lastFileSig = sig
-	}
 	limit := c.localFileLimit
 	if c.serverFileLimit > 0 && c.serverFileLimit < limit {
 		limit = c.serverFileLimit
@@ -450,6 +514,9 @@ func (c *Client) handleLocalFiles(conn net.Conn, files []string) {
 		c.log.Warn("local file clipboard empty or exceeds limit; skipped", "files", len(files), "bytes", snap.Total, "limit", limit)
 		return
 	}
+	c.mu.Lock()
+	c.lastFileSig = sig
+	c.mu.Unlock()
 	c.log.Info("sending file clipboard", "files", len(snap.Files), "bytes", snap.Total)
 	c.startFileSend(conn, snap)
 }
@@ -463,15 +530,24 @@ func (c *Client) startFileSend(conn net.Conn, snap *fileclip.Snapshot) {
 			return
 		}
 		id := fileclip.NewTransferID()
-		err := snap.Send(id, func(p []byte) error { return c.write(conn, p) }, func() bool { return !c.fileGenCurrent(gen) })
+		c.fileTracker.Start(id, fileclip.DirectionSend, c.peerLabel(), snap.Total, len(snap.Files))
+		c.setOutFileID(id)
+		err := snap.SendWithProgress(id, func(p []byte) error { return c.write(conn, p) }, func() bool { return !c.fileGenCurrent(gen) }, func(done, total uint64, current string, fileIndex int) {
+			c.fileTracker.Update(id, fileclip.DirectionSend, done, current, fileIndex)
+		})
+		c.clearOutFileID(id)
 		if err != nil {
+			state := fileclip.TransferFailed
 			if errors.Is(err, fileclip.ErrCanceled) {
+				state = fileclip.TransferCanceled
 				c.log.Info("file clipboard send canceled", "transfer", id)
 			} else {
 				c.log.Warn("file clipboard send failed", "transfer", id, "error", err)
 			}
+			c.fileTracker.Finish(id, fileclip.DirectionSend, state, err.Error())
 			return
 		}
+		c.fileTracker.Finish(id, fileclip.DirectionSend, fileclip.TransferDone, "")
 		c.log.Info("file clipboard sent", "files", len(snap.Files), "bytes", snap.Total)
 	}()
 }
@@ -595,7 +671,7 @@ func (c *Client) handle(conn net.Conn, p []byte) error {
 		}
 		c.applyOptions(opts)
 		c.mu.Lock()
-		sendCap := c.fileTransferEnabled && !c.sentFileCap
+		sendCap := c.fileTransferEnabled && !c.sentFileCap && c.supportsFileClipboard()
 		if sendCap {
 			c.sentFileCap = true
 		}
@@ -620,7 +696,9 @@ func (c *Client) handle(conn net.Conn, p []byte) error {
 		// CCLP tells this computer that another computer grabbed the clipboard.
 		c.clipboardAssembler.Reset()
 		if c.fileReceiver != nil {
-			c.fileReceiver.Handle(protocol.FileCancelMessage(0))
+			if id, ok := c.fileReceiver.Abort(0); ok {
+				c.fileTracker.Finish(id, fileclip.DirectionReceive, fileclip.TransferCanceled, "clipboard changed")
+			}
 		}
 		return nil
 	case "QINF":
@@ -686,6 +764,7 @@ func (c *Client) resetOptions() {
 	c.clipboardLimit = protocol.MaxClipboardSize
 	c.clipboardAssembler.Limit = protocol.MaxClipboardSize
 	c.fileTransferEnabled = false
+	c.sentFileCap = false
 	c.serverFileLimit = 0
 	c.xScale, c.yScale = 1, 1
 	c.invertX, c.invertY = false, false
@@ -784,15 +863,21 @@ func (c *Client) receiveClipboard(p []byte) error {
 }
 
 func (c *Client) receiveFile(conn net.Conn, p []byte) error {
-	if !c.clipboardAllowed() || c.fileReceiver == nil {
+	if !c.fileClipboardAllowed() || c.fileReceiver == nil {
 		return nil
 	}
 	ev := c.fileReceiver.Handle(p)
 	if ev.Err != nil {
 		c.log.Warn("file clipboard transfer rejected", "transfer", ev.TransferID, "error", ev.Err)
+		c.fileTracker.Finish(ev.TransferID, fileclip.DirectionReceive, fileclip.TransferFailed, ev.Err.Error())
 		if ev.Cancel && conn != nil {
 			_ = c.write(conn, protocol.FileCancelMessage(ev.TransferID))
 		}
+		return nil
+	}
+	if ev.PeerCancel {
+		c.cancelOutgoingFile(ev.TransferID)
+		c.fileTracker.Finish(ev.TransferID, fileclip.DirectionReceive, fileclip.TransferCanceled, "")
 		return nil
 	}
 	if !ev.Complete {
@@ -800,6 +885,7 @@ func (c *Client) receiveFile(conn net.Conn, p []byte) error {
 	}
 	files := c.fileReceiver.Files()
 	if len(files) == 0 {
+		c.fileTracker.Finish(ev.TransferID, fileclip.DirectionReceive, fileclip.TransferDone, "")
 		return nil
 	}
 	sig := fileclip.Signature(files)
@@ -811,8 +897,11 @@ func (c *Client) receiveFile(conn net.Conn, p []byte) error {
 	if fc, ok := c.opts.Input.(input.FileClipboard); ok {
 		if err := fc.SetClipboardFiles(files); err != nil {
 			c.log.Warn("install file clipboard failed", "error", err)
+			c.fileTracker.Finish(ev.TransferID, fileclip.DirectionReceive, fileclip.TransferFailed, err.Error())
+			return nil
 		}
 	}
+	c.fileTracker.Finish(ev.TransferID, fileclip.DirectionReceive, fileclip.TransferDone, "")
 	return nil
 }
 
@@ -825,6 +914,45 @@ func (c *Client) scaled(delta int, vertical bool) int {
 	}
 	c.mu.Unlock()
 	return layout.SetScrollScale(delta, scale, invert)
+}
+
+const fileTransferRetention = 3 * time.Second
+
+// FileTransfers returns a snapshot of active and recently finished file
+// transfers for UI display.
+func (c *Client) FileTransfers() []fileclip.Progress {
+	c.fileTracker.Prune(fileTransferRetention)
+	return c.fileTracker.Snapshot()
+}
+
+// CancelFileTransfer stops the active send or receive transfer with id.
+func (c *Client) CancelFileTransfer(id uint32) bool {
+	p, ok := c.fileTracker.Lookup(id)
+	if !ok || p.State != fileclip.TransferActive {
+		return false
+	}
+	switch p.Direction {
+	case fileclip.DirectionSend:
+		canceled := c.cancelOutgoingFile(id)
+		c.fileTracker.Finish(id, fileclip.DirectionSend, fileclip.TransferCanceled, "")
+		return canceled
+	case fileclip.DirectionReceive:
+		if c.fileReceiver != nil {
+			if aborted, ok := c.fileReceiver.Abort(id); ok {
+				c.fileTracker.Finish(aborted, fileclip.DirectionReceive, fileclip.TransferCanceled, "")
+				c.mu.Lock()
+				conn := c.conn
+				c.mu.Unlock()
+				if conn != nil {
+					_ = c.write(conn, protocol.FileCancelMessage(aborted))
+				}
+				return true
+			}
+		}
+		c.fileTracker.Finish(id, fileclip.DirectionReceive, fileclip.TransferCanceled, "")
+		return true
+	}
+	return false
 }
 
 // Connected reports whether the client has an active socket.

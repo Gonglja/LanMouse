@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -20,6 +21,11 @@ import (
 
 // ErrCanceled is returned by a sender when the transfer was canceled.
 var ErrCanceled = errors.New("file transfer canceled")
+
+// partialSuffix marks an in-flight receive directory. Completed transfers are
+// renamed to drop the suffix so stale partial directories can be removed safely
+// without touching files that may still be referenced by the clipboard.
+const partialSuffix = ".partial"
 
 // File is one snapshot entry with its source path.
 type File struct {
@@ -157,17 +163,37 @@ func walkDir(root, prefix string, used map[string]bool) ([]File, error) {
 	return out, nil
 }
 
-// Signature summarizes a clipboard path list including sizes and mtimes so
-// self-triggered clipboard changes can be ignored.
+// Signature summarizes a clipboard path list recursively (including nested
+// files) with sizes and mtimes so self-triggered clipboard changes can be
+// ignored while nested edits still trigger a new transfer.
 func Signature(paths []string) string {
 	parts := make([]string, 0, len(paths)*3)
-	for _, p := range paths {
+	var walk func(p string)
+	walk = func(p string) {
 		info, err := os.Lstat(p)
 		if err != nil {
 			parts = append(parts, p+"|missing")
-			continue
+			return
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			parts = append(parts, p+"|symlink")
+			return
 		}
 		parts = append(parts, fmt.Sprintf("%s|%d|%d|%v", p, info.Size(), info.ModTime().UnixNano(), info.IsDir()))
+		if !info.IsDir() {
+			return
+		}
+		entries, err := os.ReadDir(p)
+		if err != nil {
+			parts = append(parts, p+"|unreadable")
+			return
+		}
+		for _, de := range entries {
+			walk(filepath.Join(p, de.Name()))
+		}
+	}
+	for _, p := range paths {
+		walk(p)
 	}
 	return strings.Join(parts, "\n")
 }
@@ -175,9 +201,24 @@ func Signature(paths []string) string {
 // Send streams the snapshot over protocol DFTR messages. write must send one
 // protocol message and may be called from the caller's goroutine.
 func (s *Snapshot) Send(id uint32, write func([]byte) error, canceled func() bool) error {
+	return s.SendWithProgress(id, write, canceled, nil)
+}
+
+// SendWithProgress is Send with an optional progress callback invoked after
+// every sent chunk with the cumulative bytes, total bytes, current path and
+// file index.
+func (s *Snapshot) SendWithProgress(id uint32, write func([]byte) error, canceled func() bool, onProgress func(done, total uint64, current string, fileIndex int)) error {
 	isCanceled := func() bool { return canceled != nil && canceled() }
 	if s.Total > protocol.MaxFileClipboardSize {
 		return protocol.ErrLimitExceeded
+	}
+	if len(s.Files) > 0xFFFF {
+		return fmt.Errorf("too many files in clipboard snapshot: %d", len(s.Files))
+	}
+	for _, f := range s.Files {
+		if len(f.Path) > protocol.MaxStringLength {
+			return protocol.ErrLimitExceeded
+		}
 	}
 	if err := write(protocol.FileStartMessage(id, s.Total, s.Entries())); err != nil {
 		return err
@@ -232,6 +273,9 @@ func (s *Snapshot) Send(id uint32, write func([]byte) error, canceled func() boo
 			}
 			offset += uint64(read)
 			sent += uint64(read)
+			if onProgress != nil {
+				onProgress(sent, s.Total, f.Path, idx)
+			}
 		}
 		// Detect growth during the transfer.
 		var extra [1]byte
@@ -257,6 +301,7 @@ func (s *Snapshot) Send(id uint32, write func([]byte) error, canceled func() boo
 type Event struct {
 	Complete   bool
 	Cancel     bool
+	PeerCancel bool
 	TransferID uint32
 	Err        error
 }
@@ -274,16 +319,24 @@ type rxState struct {
 }
 
 // Receiver streams incoming DFTR transfers into a dedicated directory.
+//
+// OnStart and OnProgress are optional UI callbacks. They run while the
+// receiver lock is held and must not call Receiver methods.
 type Receiver struct {
-	BaseDir string
-	Limit   uint64
-	active  *rxState
-	lastDir string
-	files   []string
-	lastID  uint32
+	mu         sync.Mutex
+	BaseDir    string
+	Limit      uint64
+	OnStart    func(id uint32, total uint64, fileCount int)
+	OnProgress func(id uint32, done, total uint64, current string, fileIndex int)
+	active     *rxState
+	lastDir    string
+	files      []string
+	lastID     uint32
 }
 
-// NewReceiver creates a receiver and clears stale transfer directories.
+// NewReceiver creates a receiver and clears stale transfer directories. The
+// newest completed transfer is kept so clipboard paths installed by a previous
+// process or connection remain valid for pasting.
 func NewReceiver(baseDir string, limit uint64) *Receiver {
 	if limit == 0 || limit > protocol.MaxFileClipboardSize {
 		limit = protocol.MaxFileClipboardSize
@@ -291,13 +344,83 @@ func NewReceiver(baseDir string, limit uint64) *Receiver {
 	r := &Receiver{BaseDir: baseDir, Limit: limit}
 	if baseDir != "" {
 		_ = os.MkdirAll(baseDir, 0o755)
-		if entries, err := os.ReadDir(baseDir); err == nil {
-			for _, e := range entries {
-				_ = os.RemoveAll(filepath.Join(baseDir, e.Name()))
-			}
+		if keep := cleanupBaseDir(baseDir); keep != "" {
+			r.lastDir = keep
+			r.files = topLevelFromDisk(keep)
 		}
 	}
 	return r
+}
+
+func cleanupBaseDir(base string) string {
+	entries, err := os.ReadDir(base)
+	if err != nil {
+		return ""
+	}
+	var keepName string
+	var keepTime time.Time
+	for _, e := range entries {
+		name := e.Name()
+		p := filepath.Join(base, name)
+		if !e.IsDir() || strings.HasSuffix(name, partialSuffix) {
+			_ = os.RemoveAll(p)
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			_ = os.RemoveAll(p)
+			continue
+		}
+		if keepName == "" || info.ModTime().After(keepTime) {
+			if keepName != "" {
+				_ = os.RemoveAll(filepath.Join(base, keepName))
+			}
+			keepName = name
+			keepTime = info.ModTime()
+			continue
+		}
+		_ = os.RemoveAll(p)
+	}
+	if keepName == "" {
+		return ""
+	}
+	return filepath.Join(base, keepName)
+}
+
+func topLevelFromDisk(dir string) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	out := make([]string, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, filepath.Join(dir, e.Name()))
+	}
+	return out
+}
+
+// topLevelPaths returns the top-level file and directory entries of a
+// completed transfer in manifest order. The clipboard must receive those roots
+// rather than every nested file so copying a folder pastes back as a folder.
+func topLevelPaths(dir string, entries []protocol.FileEntry) []string {
+	seen := make(map[string]bool)
+	out := make([]string, 0, len(entries))
+	for _, e := range entries {
+		clean, _, err := validateRelPath(e.Path)
+		if err != nil {
+			continue
+		}
+		root := clean
+		if i := strings.IndexByte(root, '/'); i >= 0 {
+			root = root[:i]
+		}
+		if seen[root] {
+			continue
+		}
+		seen[root] = true
+		out = append(out, filepath.Join(dir, filepath.FromSlash(root)))
+	}
+	return out
 }
 
 func (r *Receiver) limit() uint64 {
@@ -309,10 +432,29 @@ func (r *Receiver) limit() uint64 {
 
 // Close aborts any in-flight transfer and removes its partial files. Completed
 // clipboard files are kept so the user can still paste them.
-func (r *Receiver) Close() { r.cleanupActive() }
+func (r *Receiver) Close() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.cleanupActive()
+}
+
+// Abort cancels the active incoming transfer matching id (or any active
+// transfer when id is 0), cleaning its partial directory.
+func (r *Receiver) Abort(id uint32) (uint32, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.active == nil || (id != 0 && r.active.id != id) {
+		return 0, false
+	}
+	aborted := r.active.id
+	r.cleanupActive()
+	return aborted, true
+}
 
 // Files returns the absolute paths installed by the last completed transfer.
 func (r *Receiver) Files() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if len(r.files) == 0 {
 		return nil
 	}
@@ -322,7 +464,11 @@ func (r *Receiver) Files() []string {
 }
 
 // LastTransferID returns the id of the last completed transfer.
-func (r *Receiver) LastTransferID() uint32 { return r.lastID }
+func (r *Receiver) LastTransferID() uint32 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.lastID
+}
 
 func (r *Receiver) cleanupActive() {
 	if r.active == nil {
@@ -338,17 +484,11 @@ func (r *Receiver) cleanupActive() {
 	r.active = nil
 }
 
-func (r *Receiver) cleanupCompleted() {
-	if r.lastDir != "" {
-		_ = os.RemoveAll(r.lastDir)
-		r.lastDir = ""
-	}
-	r.files = nil
-}
-
 // Handle processes one DFTR payload. On errors the active transfer is cleaned
 // up and Cancel is set so the caller can send DFTR Cancel back.
 func (r *Receiver) Handle(payload []byte) Event {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	msg, err := protocol.ParseDFTR(payload)
 	if err != nil {
 		// Only cancel if we can extract a transfer id from a DFTR payload.
@@ -373,7 +513,7 @@ func (r *Receiver) Handle(payload []byte) Event {
 		if r.active != nil && (r.active.id == id || id == 0) {
 			r.cleanupActive()
 		}
-		return Event{TransferID: id}
+		return Event{TransferID: id, PeerCancel: true}
 	default:
 		return Event{Cancel: true, TransferID: id, Err: errors.New("unknown DFTR kind")}
 	}
@@ -437,16 +577,17 @@ func (r *Receiver) handleStart(msg *protocol.DFTRMessage) Event {
 	if sum != msg.TotalBytes {
 		return Event{Cancel: true, TransferID: id, Err: errors.New("manifest total mismatch")}
 	}
-	// Validation passed: replace any previous incoming/completed clipboard.
+	// Validation passed: replace any previous in-flight transfer. Previously
+	// completed clipboard files are kept until the new transfer completes.
 	r.cleanupActive()
-	r.cleanupCompleted()
 	if r.BaseDir == "" {
 		r.BaseDir = filepath.Join(os.TempDir(), fmt.Sprintf("lan-mouse-clipboard-files-%d", os.Getpid()))
 	}
 	if err := os.MkdirAll(r.BaseDir, 0o755); err != nil {
 		return Event{Cancel: true, TransferID: id, Err: err}
 	}
-	dir := filepath.Join(r.BaseDir, fmt.Sprintf("%d-%d", id, time.Now().UnixNano()))
+	final := filepath.Join(r.BaseDir, fmt.Sprintf("%d-%d", id, time.Now().UnixNano()))
+	dir := final + partialSuffix
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return Event{Cancel: true, TransferID: id, Err: err}
 	}
@@ -482,6 +623,9 @@ func (r *Receiver) handleStart(msg *protocol.DFTRMessage) Event {
 		fh.Close()
 	}
 	r.active = st
+	if r.OnStart != nil {
+		r.OnStart(id, msg.TotalBytes, len(msg.Files))
+	}
 	return Event{TransferID: id}
 }
 
@@ -586,6 +730,9 @@ func (r *Receiver) handleChunk(msg *protocol.DFTRMessage) Event {
 	if st.curWrite == entry.Size {
 		st.completed[idx] = true
 	}
+	if r.OnProgress != nil {
+		r.OnProgress(st.id, st.received, st.total, entry.Path, idx)
+	}
 	return Event{TransferID: st.id}
 }
 
@@ -613,20 +760,21 @@ func (r *Receiver) handleEnd(msg *protocol.DFTRMessage) Event {
 	if st.received != st.total || msg.TotalBytes != st.total {
 		return r.fail(st, fmt.Errorf("transfer size mismatch: received %d, declared %d/%d", st.received, st.total, msg.TotalBytes))
 	}
-	files := make([]string, 0, len(st.entries))
-	for _, e := range st.entries {
-		if entryIsDir(e.Path) {
-			continue
-		}
-		clean, _, err := validateRelPath(e.Path)
-		if err != nil {
-			return r.fail(st, err)
-		}
-		files = append(files, filepath.Join(st.dir, filepath.FromSlash(clean)))
+	finalDir := strings.TrimSuffix(st.dir, partialSuffix)
+	if finalDir == st.dir || finalDir == "" {
+		return r.fail(st, errors.New("invalid transfer directory state"))
 	}
-	r.lastDir = st.dir
+	if err := os.Rename(st.dir, finalDir); err != nil {
+		return r.fail(st, err)
+	}
+	files := topLevelPaths(finalDir, st.entries)
+	oldDir := r.lastDir
+	r.lastDir = finalDir
 	r.files = files
 	r.lastID = st.id
 	r.active = nil
+	if oldDir != "" && oldDir != finalDir {
+		_ = os.RemoveAll(oldDir)
+	}
 	return Event{Complete: true, TransferID: st.id}
 }
