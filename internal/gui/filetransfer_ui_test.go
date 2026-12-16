@@ -282,6 +282,24 @@ func TestFloatingBallViewShowsTransferProgress(t *testing.T) {
 	}
 }
 
+func TestTransferBarVisibleOnOtherPages(t *testing.T) {
+	prev := currentUILang()
+	setUILang("en")
+	t.Cleanup(func() { setUILang(prev) })
+	a, err := New(filepath.Join(t.TempDir(), "settings.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.transfers.Set([]filetransfer.Progress{{
+		ID: 1, Direction: filetransfer.DirectionSend, Peer: "laptop", Done: 45, Total: 100, State: filetransfer.TransferActive,
+	}})
+	tt := ui.NewTester(a.view, 1100, 760)
+	texts := joined(tt)
+	if !strings.Contains(texts, "File transfers") || !strings.Contains(texts, "Sending to laptop") {
+		t.Fatalf("overview should show the active transfer bar: %s", texts)
+	}
+}
+
 func TestSettingsExposeFileTransferOptions(t *testing.T) {
 	prev := currentUILang()
 	setUILang("en")

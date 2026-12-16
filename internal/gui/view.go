@@ -367,6 +367,7 @@ func (a *App) workspace(role string) {
 		a.sidebar(role)
 		ui.Column().Style(mainStyle).Children(func() {
 			a.topBar()
+			a.transferBar()
 			ui.ScrollView().Style(scrollStyle).Children(func() {
 				ui.Column().Style(contentStyle).Children(func() {
 					ui.Show(func() bool { return a.page.Get() == "overview" }, a.overviewView)
@@ -559,7 +560,6 @@ func (a *App) fileDropRow(name, hint string, send func([]string) error) ui.Eleme
 }
 
 func (a *App) fileTransferView() {
-	a.transferBar()
 	card(tr("Send files"), func() {
 		ui.Text(tr("Drag files or folders from your computer and drop them onto a target below.")).Style(mutedStyle)
 		if a.isClient() {
