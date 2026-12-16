@@ -392,31 +392,40 @@ func (a *App) ballSendMulti(names []string, files []string) {
 // rowGesture is the per-row pointer state for drag-to-reorder, selection
 // and the manual double click.
 type rowGesture struct {
-	mu       sync.Mutex
-	pressed  bool
-	dragging bool
-	windowY  float32
-	lastTap  time.Time
+	mu         sync.Mutex
+	pressed    bool
+	dragging   bool
+	skipClick  bool
+	lastToggle bool
+	windowY    float32
+	lastTap    time.Time
 }
 
 // rowPointer handles the gestures of one device row: a drag reorders the
 // rows live, a double click sends to the selection plus this row, and a
-// plain click toggles the row's membership in the batch selection.
+// plain click (pressed and released without dragging) toggles the row's
+// membership in the batch selection.
 func (a *App) rowPointer(name string, ev ui.PointerEvent, st *rowGesture) {
 	switch ev.Kind {
 	case ui.PointerPress:
 		st.mu.Lock()
 		now := time.Now()
 		dbl := now.Sub(st.lastTap) < ballDoubleClick
+		prevToggle := st.lastToggle
 		st.lastTap = now
 		st.pressed = true
 		st.dragging = false
+		st.skipClick = dbl
+		st.lastToggle = false
 		st.windowY = ev.Window.Y
 		st.mu.Unlock()
 		if dbl {
+			// The first click already toggled the selection on release; undo
+			// that so a double click sends without changing the selection.
+			if prevToggle {
+				a.ballToggleSelect(name)
+			}
 			a.ballSelectAndSend(name)
-		} else if !a.isClient() {
-			a.ballToggleSelect(name)
 		}
 	case ui.PointerMove:
 		st.mu.Lock()
@@ -450,10 +459,23 @@ func (a *App) rowPointer(name string, ev ui.PointerEvent, st *rowGesture) {
 		st.mu.Lock()
 		st.windowY = ev.Window.Y - dy
 		st.mu.Unlock()
-	case ui.PointerRelease, ui.PointerCancel:
+	case ui.PointerRelease:
+		st.mu.Lock()
+		toggle := st.pressed && !st.dragging && !st.skipClick
+		st.pressed = false
+		st.dragging = false
+		st.skipClick = false
+		st.lastToggle = toggle && !a.isClient()
+		st.mu.Unlock()
+		if toggle && !a.isClient() {
+			a.ballToggleSelect(name)
+		}
+	case ui.PointerCancel:
 		st.mu.Lock()
 		st.pressed = false
 		st.dragging = false
+		st.skipClick = false
+		st.lastToggle = false
 		st.mu.Unlock()
 	}
 }

@@ -380,6 +380,35 @@ func TestBallSwapReordersWithoutDeadlock(t *testing.T) {
 	}
 }
 
+func TestBallSelectionClickWithoutDrag(t *testing.T) {
+	prev := currentUILang()
+	setUILang("en")
+	t.Cleanup(func() { setUILang(prev) })
+	a, err := New(filepath.Join(t.TempDir(), "settings.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.role.Set("server")
+	a.mode.Set("server")
+	a.connectedClients.Set([]string{"laptop", "phone"})
+	var laptop, phone rowGesture
+	a.rowPointer("laptop", ui.PointerEvent{Kind: ui.PointerPress, Window: ui.Point{Y: 10}}, &laptop)
+	a.rowPointer("laptop", ui.PointerEvent{Kind: ui.PointerRelease, Window: ui.Point{Y: 10}}, &laptop)
+	if !a.ballRowSelected("laptop") {
+		t.Fatal("plain click should select the row")
+	}
+	// A press that turns into a drag must reorder without toggling selection.
+	a.rowPointer("phone", ui.PointerEvent{Kind: ui.PointerPress, Window: ui.Point{Y: 50}}, &phone)
+	a.rowPointer("phone", ui.PointerEvent{Kind: ui.PointerMove, Window: ui.Point{Y: 10}}, &phone)
+	a.rowPointer("phone", ui.PointerEvent{Kind: ui.PointerRelease, Window: ui.Point{Y: 10}}, &phone)
+	if a.ballRowSelected("phone") {
+		t.Fatal("dragging a row should not toggle its selection")
+	}
+	if got := a.connectedClients.Peek(); !slices.Equal(got, []string{"phone", "laptop"}) {
+		t.Fatalf("clients after dragging phone = %v, want reordered [phone laptop]", got)
+	}
+}
+
 func TestFloatingBallTranslations(t *testing.T) {
 	prev := currentUILang()
 	t.Cleanup(func() { setUILang(prev) })
