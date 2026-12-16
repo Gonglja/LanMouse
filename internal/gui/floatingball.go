@@ -519,7 +519,6 @@ func (a *App) ballMove(name string, dir int) { a.ballSwap(name, dir) }
 // batch selection plus the row that was double-clicked.
 func (a *App) ballSelectAndSend(name string) {
 	targets := a.ballTargets(name)
-	a.runOnBallWindow(func() {})
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Parent:   a.currentWindow(),
@@ -538,7 +537,7 @@ func (a *App) ballSelectAndSend(name string) {
 // three gestures: drag vertically to reorder, click to toggle batch
 // selection, double click to open the file dialog. While a transfer to it
 // runs, a translucent accent fill sweeps across the row behind the name.
-func (a *App) deviceRow(name string, send func([]string) error) ui.Element {
+func (a *App) deviceRow(name string) ui.Element {
 	over := ui.NewSignal(false)
 	gesture := &rowGesture{}
 	return ui.ZStack().Style(s.Of(s.Width(s.Fill), s.Height(ballRowHeight), s.Justify(s.Start), s.Align(s.Center))).
@@ -662,7 +661,7 @@ func (a *App) floatingBallView() {
 		})
 		if a.isClient() {
 			ui.Show(func() bool { return a.serverOnline.Get() }, func() {
-				a.deviceRow(tr("Server"), a.sendFiles)
+				a.deviceRow(tr("Server"))
 			}, func() {
 				a.devicePlaceholderRow(tr("Server"), tr("Not connected."))
 			})
@@ -673,7 +672,7 @@ func (a *App) floatingBallView() {
 				ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(ballRowGap))).Children(func() {
 					ui.For(a.connectedClients, func(name string) string { return name }, func(name string) {
 						n := name
-						a.deviceRow(n, func(files []string) error { return a.sendFilesTo(files, n) })
+						a.deviceRow(n)
 					})
 				})
 			})

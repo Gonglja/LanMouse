@@ -285,26 +285,6 @@ func receiveModeName(v string) string {
 	}
 }
 
-func (a *App) pageTitle(p string) string {
-	switch p {
-	case "overview":
-		return tr("Console")
-	case "computers":
-		return tr("Computers")
-	case "files":
-		return tr("File transfer")
-	case "hotkeys":
-		return tr("Hotkeys")
-	case "settings":
-		return tr("Settings")
-	case "security":
-		return tr("Security")
-	case "logs":
-		return tr("Logs")
-	}
-	return "Lan Mouse"
-}
-
 func (a *App) view() {
 	a.applyTheme()
 	_ = a.langRev.Get()
