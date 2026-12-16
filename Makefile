@@ -29,6 +29,7 @@ OUTDIR := $(BINDIR)/$(GOOS)-$(GOARCH)
 TARGETS := $(addprefix $(OUTDIR)/,$(addsuffix $(EXE),$(BINARIES)))
 
 VERSION ?= $(shell git describe --tags --always 2>/dev/null | sed 's/^v//')
+VERSION_LDFLAGS := -X github.com/lan-mouse/lan-mouse/internal/version.Version=$(VERSION)
 VERSIONCODE ?= 1
 APK_NAME := lan-mouse-$(VERSION)-android.apk
 ANDROID_RELEASE_APK := android/app/build/outputs/apk/release/app-release.apk
@@ -53,12 +54,12 @@ $(TARGETS): export GOARCH := $(GOARCH)
 
 $(OUTDIR)/%$(EXE): FORCE
 	@mkdir -p $(OUTDIR)
-	$(GO) build -ldflags "$(LDFLAGS)" -o $@ ./cmd/$*
+	$(GO) build -ldflags "$(strip $(VERSION_LDFLAGS) $(LDFLAGS))" -o $@ ./cmd/$*
 
 # GUI subsystem on Windows: no console window when the desktop app starts.
 $(OUTDIR)/lan-mouse-gui$(EXE): FORCE
 	@mkdir -p $(OUTDIR)
-	$(GO) build -ldflags "$(strip $(GUI_SUBSYSTEM) $(LDFLAGS))" -o $@ ./cmd/lan-mouse-gui
+	$(GO) build -ldflags "$(strip $(GUI_SUBSYSTEM) $(VERSION_LDFLAGS) $(LDFLAGS))" -o $@ ./cmd/lan-mouse-gui
 
 # Desktop matrix plus the Android release APK (dist/lan-mouse-<version>-android.apk).
 # Android requires gomobile, the Android SDK and a JDK; see ANDROID_HOME /

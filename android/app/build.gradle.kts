@@ -3,7 +3,20 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val appVersionName = (project.findProperty("lanmouseVersionName") as String?) ?: "1.1.0"
+fun gitTagVersion(): String {
+    return try {
+        val process = ProcessBuilder("git", "describe", "--tags", "--always")
+            .directory(rootProject.projectDir.parentFile)
+            .redirectErrorStream(true)
+            .start()
+        val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
+        if (process.waitFor() == 0 && output.isNotEmpty()) output.removePrefix("v") else "dev"
+    } catch (_: Exception) {
+        "dev"
+    }
+}
+
+val appVersionName = (project.findProperty("lanmouseVersionName") as String?) ?: gitTagVersion()
 val appVersionCode = (project.findProperty("lanmouseVersionCode") as String?)?.toIntOrNull() ?: 1
 val releaseKeystore = System.getenv("ANDROID_KEYSTORE_PATH")
 

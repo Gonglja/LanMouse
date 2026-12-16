@@ -42,8 +42,7 @@ jobs:
           make dist \
             GOOS=${{ matrix.goos }} \
             GOARCH=${{ matrix.goarch }} \
-            VERSION="${VERSION}" \
-            LDFLAGS="-X github.com/lan-mouse/lan-mouse/internal/version.Version=${VERSION}"
+            VERSION="${VERSION}"
 
       - uses: actions/upload-artifact@v4
         with:
