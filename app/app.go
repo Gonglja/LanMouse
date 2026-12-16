@@ -7,7 +7,6 @@ import (
 	"image"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -108,6 +107,10 @@ func Start(opts Options) (*Core, error) {
 	if log == nil {
 		log = logging.New(m.Values.GetDefaulted(config.KeyLogLevel), "")
 	}
+	clipboardDir, sharedClipboardDir := clipboardFilesDir(m.SettingsPath())
+	if sharedClipboardDir {
+		log.Warn("running as a different Windows user than the console session; using shared clipboard directory", "dir", clipboardDir)
+	}
 	core := &Core{Mode: opts.Mode, Manager: m, Log: log}
 	if attached, err := attachExisting(opts.MultiInstance); err == nil && attached {
 		return nil, fmt.Errorf("an instance is already running")
@@ -179,7 +182,7 @@ func Start(opts Options) (*Core, error) {
 			ClipboardEnabled:   m.Values.BoolDefaulted(config.KeyServerEnableClipboard),
 			MaxClipboardKB:     m.Values.IntDefaulted(config.KeyServerClipboardSize) * 1024,
 			MaxClipboardFileKB: m.Values.IntDefaulted(config.KeyServerClipboardSize) * 1024,
-			ClipboardFilesDir:  filepath.Join(m.SettingsPath(), "clipboard-files"),
+			ClipboardFilesDir:  clipboardDir,
 			RelativeMoves:      m.Values.BoolDefaulted(config.KeyServerRelativeMouse),
 			Hotkeys:            hotkeyRules,
 			EnableEnterCommand: m.Values.BoolDefaulted(config.KeyCoreEnableEnterCommand), EnterCommand: m.Values.GetDefaulted(config.KeyCoreEnterCommand),
@@ -219,7 +222,7 @@ func Start(opts Options) (*Core, error) {
 			ReconnectMin:         reconnectMin,
 			ReconnectMax:         reconnectMax,
 			ClipboardFileLimitKB: m.Values.IntDefaulted(config.KeyServerClipboardSize) * 1024,
-			ClipboardFilesDir:    filepath.Join(m.SettingsPath(), "clipboard-files"),
+			ClipboardFilesDir:    clipboardDir,
 		})
 		go func() {
 			if err := cl.Run(); err != nil {
