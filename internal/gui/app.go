@@ -41,9 +41,14 @@ type gridCell struct {
 }
 
 type snapshot struct {
-	running   bool
-	status    string
-	detail    string
+	running     bool
+	status      string
+	detail      string
+	localIPs    string
+	hostname    string
+	connectAddr string
+	listenAddr  string
+	listenMode  string
 	clients   string
 	active    string
 	logs      string
@@ -128,6 +133,11 @@ type App struct {
 	statusDetail      *ui.Signal[string]
 	clientsText       *ui.Signal[string]
 	activeText        *ui.Signal[string]
+	localIPsText      *ui.Signal[string]
+	hostnameText      *ui.Signal[string]
+	connectAddr       *ui.Signal[string]
+	listenAddrText    *ui.Signal[string]
+	listenModeText    *ui.Signal[string]
 	logText           *ui.Signal[string]
 	transfers         *ui.Signal[[]fileclip.Progress]
 	notice            *ui.Signal[string]
@@ -208,6 +218,11 @@ func New(settingsFile string) (*App, error) {
 	a.statusDetail.Set(a.snap.detail)
 	a.clientsText.Set(a.snap.clients)
 	a.activeText.Set(a.snap.active)
+	a.localIPsText.Set(a.snap.localIPs)
+	a.hostnameText.Set(a.snap.hostname)
+	a.connectAddr.Set(a.snap.connectAddr)
+	a.listenAddrText.Set(a.snap.listenAddr)
+	a.listenModeText.Set(a.snap.listenMode)
 	a.logText.Set(a.snap.logs)
 	a.running.Set(a.snap.running)
 	a.refreshWinHelper()
@@ -270,6 +285,11 @@ func (a *App) initSignals() {
 	a.statusDetail = ui.NewSignal(tr("Core is not running."))
 	a.clientsText = ui.NewSignal(tr("No clients connected."))
 	a.activeText = ui.NewSignal("")
+	a.localIPsText = ui.NewSignal("")
+	a.hostnameText = ui.NewSignal("")
+	a.connectAddr = ui.NewSignal("")
+	a.listenAddrText = ui.NewSignal("")
+	a.listenModeText = ui.NewSignal("")
 	a.logText = ui.NewSignal("")
 	a.transfers = ui.NewSignalFunc([]fileclip.Progress(nil), nil)
 	a.notice = ui.NewSignal("")
@@ -1233,6 +1253,13 @@ func (a *App) computeSnapshot() snapshot {
 	s := snapshot{running: st.Running, logs: a.logBuf.String(), transfers: st.FileTransfers}
 	remote := strings.TrimSpace(a.manager.Values.GetDefaulted(config.KeyClientRemoteHost))
 	port := a.manager.Values.GetDefaulted(config.KeyCorePort)
+	portInt := a.manager.Values.IntDefaulted(config.KeyCorePort)
+	info := currentNetInfo()
+	s.localIPs = formatLocalAddrs(info.addrs)
+	s.hostname = info.hostname
+	if ip := primaryIP(info.addrs); ip != "" {
+		s.connectAddr = joinHostPort(ip, port)
+	}
 	if !st.Running {
 		s.status = tr("Stopped")
 		s.detail = tr("Core is not running.")
@@ -1240,6 +1267,7 @@ func (a *App) computeSnapshot() snapshot {
 			s.clients = tr("Not connected.")
 		} else {
 			s.clients = tr("No clients connected.")
+			s.listenAddr, s.listenMode = listenDisplay(a.manager.Values.Get(config.KeyCoreInterface), portInt, "")
 		}
 		s.active = "—"
 		return s
@@ -1263,6 +1291,7 @@ func (a *App) computeSnapshot() snapshot {
 		if s.active == "" {
 			s.active = "—"
 		}
+		s.listenAddr, s.listenMode = listenDisplay(a.manager.Values.Get(config.KeyCoreInterface), portInt, st.Address)
 	} else {
 		s.clients = tr("Client mode — input is forwarded from the server.")
 		s.active = "—"
@@ -1312,6 +1341,11 @@ func (a *App) applySnapshot(s snapshot) {
 	a.statusDetail.Set(s.detail)
 	a.clientsText.Set(s.clients)
 	a.activeText.Set(s.active)
+	a.localIPsText.Set(s.localIPs)
+	a.hostnameText.Set(s.hostname)
+	a.connectAddr.Set(s.connectAddr)
+	a.listenAddrText.Set(s.listenAddr)
+	a.listenModeText.Set(s.listenMode)
 	a.logText.Set(s.logs)
 	a.transfers.Set(s.transfers)
 }

@@ -3,7 +3,10 @@ package gui
 import (
 	"fmt"
 	"net"
+	"os"
 	"strings"
+	"sync"
+	"time"
 )
 
 const (
@@ -115,4 +118,71 @@ func formatLocalAddrs(addrs []localAddr) string {
 		lines = append(lines, fmt.Sprintf("%s · %s", a.IFace, a.IP))
 	}
 	return strings.Join(lines, "\n")
+}
+
+const netInfoTTL = 5 * time.Second
+
+type netInfo struct {
+	addrs    []localAddr
+	hostname string
+}
+
+var (
+	netInfoMu     sync.Mutex
+	netInfoCache  netInfo
+	netInfoExpiry time.Time
+)
+
+// currentNetInfo returns the cached interface/hostname info, refreshing it at
+// most once every 5 seconds.
+func currentNetInfo() netInfo {
+	now := time.Now()
+	netInfoMu.Lock()
+	defer netInfoMu.Unlock()
+	if now.Before(netInfoExpiry) {
+		return cloneNetInfo(netInfoCache)
+	}
+	netInfoCache = collectNetInfo()
+	netInfoExpiry = now.Add(netInfoTTL)
+	return cloneNetInfo(netInfoCache)
+}
+
+func cloneNetInfo(in netInfo) netInfo {
+	return netInfo{addrs: append([]localAddr(nil), in.addrs...), hostname: in.hostname}
+}
+
+func collectNetInfo() netInfo {
+	info := netInfo{hostname: "—"}
+	if name, err := os.Hostname(); err == nil && strings.TrimSpace(name) != "" {
+		info.hostname = strings.TrimSpace(name)
+	}
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return info
+	}
+	var addrs []localAddr
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		list, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range list {
+			var ip net.IP
+			switch v := a.(type) {
+			case *net.IPNet:
+				ip = v.IP
+			case *net.IPAddr:
+				ip = v.IP
+			}
+			if ip == nil || ip.To4() == nil || isLoopbackOrLinkLocal(ip) {
+				continue
+			}
+			addrs = append(addrs, localAddr{IFace: iface.Name, IP: ip.To4().String()})
+		}
+	}
+	info.addrs = sortLocalAddrs(addrs)
+	return info
 }
