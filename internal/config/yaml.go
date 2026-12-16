@@ -91,6 +91,22 @@ func (v *Values) Load(path string) error {
 			}
 		}
 	}
+	// Migrate the removed server/clipboardFileLimit setting into the unified
+	// server/clipboardSize value, keeping the larger of the two limits.
+	if legacy := v.values["server/clipboardFileLimit"]; legacy != "" {
+		legacyN, legacyErr := strconv.Atoi(strings.TrimSpace(legacy))
+		curN, curErr := strconv.Atoi(strings.TrimSpace(v.values[KeyServerClipboardSize]))
+		if legacyErr == nil && legacyN > 0 && (curErr != nil || legacyN > curN) {
+			v.setLocked(KeyServerClipboardSize, strconv.Itoa(legacyN))
+		}
+		delete(v.values, "server/clipboardFileLimit")
+		for i, k := range v.order {
+			if k == "server/clipboardFileLimit" {
+				v.order = append(v.order[:i], v.order[i+1:]...)
+				break
+			}
+		}
+	}
 	return nil
 }
 

@@ -57,8 +57,8 @@ func TestDefaults(t *testing.T) {
 	if v.GetDefaulted(KeyCorePort) != "24800" || v.GetDefaulted(KeyServerProtocol) != "barrier" || !v.BoolDefaulted(KeySecurityTLS) {
 		t.Fatal("bad defaults")
 	}
-	if v.GetDefaulted(KeyServerClipboardSize) != "100" || v.GetDefaulted(KeyServerClipboardFileLimit) != "100" {
-		t.Fatalf("clipboard defaults = %q/%q", v.GetDefaulted(KeyServerClipboardSize), v.GetDefaulted(KeyServerClipboardFileLimit))
+	if v.GetDefaulted(KeyServerClipboardSize) != "100" {
+		t.Fatalf("clipboard default = %q", v.GetDefaulted(KeyServerClipboardSize))
 	}
 }
 
@@ -136,5 +136,35 @@ func TestQUICConfigDefault(t *testing.T) {
 	v.Set(KeyCoreQuic, "false")
 	if v.BoolDefaulted(KeyCoreQuic) {
 		t.Fatal("core/quic=false must disable QUIC")
+	}
+}
+
+func TestClipboardFileLimitMigration(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.yaml")
+	if err := os.WriteFile(path, []byte("server:\n  clipboardSize: 50\n  clipboardFileLimit: 500\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	v := New()
+	if err := v.Load(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := v.GetDefaulted(KeyServerClipboardSize); got != "500" {
+		t.Fatalf("migrated clipboard size = %q, want 500", got)
+	}
+	if got := v.Get("server/clipboardFileLimit"); got != "" {
+		t.Fatalf("legacy key kept: %q", got)
+	}
+	// A smaller legacy value keeps the unified clipboardSize setting.
+	path2 := filepath.Join(dir, "settings2.yaml")
+	if err := os.WriteFile(path2, []byte("server:\n  clipboardSize: 800\n  clipboardFileLimit: 200\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	v2 := New()
+	if err := v2.Load(path2); err != nil {
+		t.Fatal(err)
+	}
+	if got := v2.GetDefaulted(KeyServerClipboardSize); got != "800" {
+		t.Fatalf("clipboard size = %q, want 800", got)
 	}
 }

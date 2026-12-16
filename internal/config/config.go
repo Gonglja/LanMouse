@@ -191,7 +191,6 @@ const (
 	KeyClientInvertXScroll         = "client/invertXScroll"
 	KeyClientInvertYScroll         = "client/invertYScroll"
 	KeyServerClipboardSize         = "server/clipboardSize"
-	KeyServerClipboardFileLimit    = "server/clipboardFileLimit"
 	KeyServerEnableClipboard       = "server/enableClipboard"
 	KeyServerExternalConfig        = "server/externalConfig"
 	KeyServerExternalConfigFile    = "server/externalConfigFile"
@@ -246,8 +245,6 @@ func Default(key string) string {
 	case KeyServerSwitchDelay, KeyServerSwitchDoubleTap:
 		return "250"
 	case KeyServerClipboardSize:
-		return "100"
-	case KeyServerClipboardFileLimit:
 		return "100"
 	case KeyClientXScrollScale, KeyClientYScrollScale:
 		return "1"

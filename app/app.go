@@ -178,7 +178,7 @@ func Start(opts Options) (*Core, error) {
 			QUIC:               useQUIC,
 			ClipboardEnabled:   m.Values.BoolDefaulted(config.KeyServerEnableClipboard),
 			MaxClipboardKB:     m.Values.IntDefaulted(config.KeyServerClipboardSize) * 1024,
-			MaxClipboardFileKB: m.Values.IntDefaulted(config.KeyServerClipboardFileLimit) * 1024,
+			MaxClipboardFileKB: m.Values.IntDefaulted(config.KeyServerClipboardSize) * 1024,
 			ClipboardFilesDir:  filepath.Join(m.SettingsPath(), "clipboard-files"),
 			RelativeMoves:      m.Values.BoolDefaulted(config.KeyServerRelativeMouse),
 			Hotkeys:            hotkeyRules,
@@ -218,7 +218,7 @@ func Start(opts Options) (*Core, error) {
 			Name:                 m.Values.GetDefaulted(config.KeyCoreComputerName),
 			ReconnectMin:         reconnectMin,
 			ReconnectMax:         reconnectMax,
-			ClipboardFileLimitKB: m.Values.IntDefaulted(config.KeyServerClipboardFileLimit) * 1024,
+			ClipboardFileLimitKB: m.Values.IntDefaulted(config.KeyServerClipboardSize) * 1024,
 			ClipboardFilesDir:    filepath.Join(m.SettingsPath(), "clipboard-files"),
 		})
 		go func() {
