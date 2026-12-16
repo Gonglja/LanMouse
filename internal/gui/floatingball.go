@@ -176,7 +176,10 @@ func (a *App) ballSelectedOrdered() []string {
 // ballTargets returns the devices a send should go to: the selection plus
 // the row the gesture started on, deduplicated in display order.
 func (a *App) ballTargets(name string) []string {
-	seen := map[string]bool{tr("Server"): true}
+	if a.isClient() {
+		return []string{""}
+	}
+	seen := map[string]bool{}
 	var out []string
 	add := func(n string) {
 		if n == "" || seen[n] {
@@ -184,9 +187,6 @@ func (a *App) ballTargets(name string) []string {
 		}
 		seen[n] = true
 		out = append(out, n)
-	}
-	if a.isClient() {
-		return []string{""}
 	}
 	for _, n := range a.ballSelectedOrdered() {
 		add(n)

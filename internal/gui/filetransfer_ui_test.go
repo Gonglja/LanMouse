@@ -409,6 +409,22 @@ func TestBallSelectionClickWithoutDrag(t *testing.T) {
 	}
 }
 
+func TestBallTargetsKeepsDeviceNamedServer(t *testing.T) {
+	prev := currentUILang()
+	setUILang("en")
+	t.Cleanup(func() { setUILang(prev) })
+	a, err := New(filepath.Join(t.TempDir(), "settings.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.role.Set("server")
+	a.mode.Set("server")
+	a.connectedClients.Set([]string{"Server"})
+	if got := a.ballTargets("Server"); !slices.Equal(got, []string{"Server"}) {
+		t.Fatalf("ballTargets(Server) = %v, want [Server]", got)
+	}
+}
+
 func TestFloatingBallTranslations(t *testing.T) {
 	prev := currentUILang()
 	t.Cleanup(func() { setUILang(prev) })
