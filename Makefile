@@ -22,6 +22,8 @@ endif
 GO_TOOLCHAIN_BIN := $(call TO_POSIX,$(subst \,/,$(shell $(GO) env GOROOT))/bin)
 ANDROID_JAVA_BIN := $(call TO_POSIX,$(subst \,/,$(ANDROID_JAVA_HOME)))/bin
 JAVAPKG ?= com.lanmouse
+# Only ship 64-bit ARM and 32-bit ARM: x86/x86_64 emulator ABIs bloat the APK.
+ANDROID_TARGET ?= android/arm64,android/arm
 
 BINARIES := lan-mouse-core lan-mouse-daemon lan-mouse-gui lan-mouse
 EXE := $(if $(filter windows,$(GOOS)),.exe,)
@@ -34,6 +36,8 @@ VERSIONCODE ?= 1
 APK_NAME := lan-mouse-$(VERSION)-android.apk
 ANDROID_RELEASE_APK := android/app/build/outputs/apk/release/app-release.apk
 LDFLAGS ?=
+# Strip symbol tables/DWARF to keep release binaries small.
+STRIP_FLAGS ?= -s -w
 GUI_SUBSYSTEM := $(if $(filter windows,$(GOOS)),-H=windowsgui)
 
 PLATFORMS := windows/amd64 windows/arm64 linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
@@ -54,12 +58,12 @@ $(TARGETS): export GOARCH := $(GOARCH)
 
 $(OUTDIR)/%$(EXE): FORCE
 	@mkdir -p $(OUTDIR)
-	$(GO) build -ldflags "$(strip $(VERSION_LDFLAGS) $(LDFLAGS))" -o $@ ./cmd/$*
+	$(GO) build -trimpath -ldflags "$(strip $(STRIP_FLAGS) $(VERSION_LDFLAGS) $(LDFLAGS))" -o $@ ./cmd/$*
 
 # GUI subsystem on Windows: no console window when the desktop app starts.
 $(OUTDIR)/lan-mouse-gui$(EXE): FORCE
 	@mkdir -p $(OUTDIR)
-	$(GO) build -ldflags "$(strip $(GUI_SUBSYSTEM) $(VERSION_LDFLAGS) $(LDFLAGS))" -o $@ ./cmd/lan-mouse-gui
+	$(GO) build -trimpath -ldflags "$(strip $(GUI_SUBSYSTEM) $(STRIP_FLAGS) $(VERSION_LDFLAGS) $(LDFLAGS))" -o $@ ./cmd/lan-mouse-gui
 
 # Desktop matrix plus the Android release APK (dist/lan-mouse-<version>-android.apk).
 # Android requires gomobile, the Android SDK and a JDK; see ANDROID_HOME /
@@ -85,7 +89,7 @@ mobile-aar:
 	}
 	@mkdir -p android/app/libs
 	@rm -f android/app/libs/mobile.aar
-	ANDROID_HOME="$(ANDROID_HOME)" JAVA_HOME="$(ANDROID_JAVA_HOME)" PATH="$(GO_TOOLCHAIN_BIN):$(ANDROID_JAVA_BIN):$$PATH" $(GOMOBILE) bind -target=android -androidapi 26 -javapkg=$(JAVAPKG) -o android/app/libs/mobile.aar ./mobile
+	ANDROID_HOME="$(ANDROID_HOME)" JAVA_HOME="$(ANDROID_JAVA_HOME)" PATH="$(GO_TOOLCHAIN_BIN):$(ANDROID_JAVA_BIN):$$PATH" $(GOMOBILE) bind -target=$(ANDROID_TARGET) -androidapi 26 -javapkg=$(JAVAPKG) -trimpath -ldflags "$(STRIP_FLAGS)" -o android/app/libs/mobile.aar ./mobile
 
 android: mobile-aar
 	cd android && JAVA_HOME="$(ANDROID_JAVA_HOME)" ANDROID_HOME="$(ANDROID_HOME)" ./gradlew assembleDebug

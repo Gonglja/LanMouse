@@ -31,6 +31,10 @@ android {
         targetSdk = 35
         versionCode = appVersionCode
         versionName = appVersionName
+        ndk {
+            // Matches ANDROID_TARGET in the Makefile (arm64 + arm only).
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
     signingConfigs {
         if (!releaseKeystore.isNullOrBlank()) {

@@ -40,7 +40,7 @@ Lan Mouse 依据公开的协议报文格式和互操作测试实现该协议，�
 
 ## 构建
 
-使用 Make（Git Bash / WSL / Linux / macOS）：
+构建统一使用 Makefile（Git Bash / WSL / Linux / macOS）：
 
 ```bash
 make                      # 编译当前平台
@@ -70,12 +70,7 @@ bin/<goos>-<goarch>/lan-mouse-gui[.exe]
 bin/<goos>-<goarch>/lan-mouse[.exe]
 ```
 
-Windows PowerShell 也可用 `build.ps1`（支持 `-GOOS` / `-GOARCH`）：
-
-```powershell
-.\build.ps1
-.\build.ps1 -GOOS linux -GOARCH arm64
-```
+Windows 下请在 Git Bash 或 WSL 中执行 `make`，不再提供其他构建脚本。
 
 ## 运行
 
