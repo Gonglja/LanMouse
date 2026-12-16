@@ -37,7 +37,7 @@ GUI_SUBSYSTEM := $(if $(filter windows,$(GOOS)),-H=windowsgui)
 
 PLATFORMS := windows/amd64 windows/arm64 linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 
-.PHONY: all build build-all dist test vet clean list-platforms android android-release android-dist mobile-aar FORCE
+.PHONY: all build build-all dist test vet clean list-platforms android android-release android-dist mobile-aar icons FORCE
 
 all: build
 
@@ -102,6 +102,11 @@ android-dist: android-release
 
 list-platforms:
 	@echo $(PLATFORMS)
+
+# Regenerate all icon assets (desktop PNGs, Windows .syso resources and Android
+# launcher icons) from the geometry in tools/icon.
+icons:
+	$(GO) run ./tools/icon
 
 test:
 	$(GO) test ./...

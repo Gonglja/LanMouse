@@ -1,10 +1,6 @@
 package gui
 
 import (
-	"bytes"
-	"image"
-	"image/color"
-	"image/png"
 	"strings"
 	"unicode"
 
@@ -53,6 +49,11 @@ func Run(autoStart bool) error {
 	mygo.App.OnBeforeQuit(func(_ *mygo.QuitEvent) { a.Shutdown() })
 
 	mygo.App.WhenReady(func() {
+		// Apply the app icon (Dock on macOS, default window/taskbar icon on
+		// Windows and Linux).
+		if err := mygo.App.Dock.SetIcon(appIconPNG); err != nil {
+			a.log.Debug("app icon unavailable", "error", err)
+		}
 		if !autoStart {
 			a.ShowWindow()
 		}
@@ -96,6 +97,9 @@ func (a *App) ShowWindow() {
 		BackgroundColor: "light-dark(#f5f5f7, #1c1c1e)",
 		Content:         ui.View(a.view),
 	})
+	if err := w.SetIcon(appIconPNG); err != nil {
+		a.log.Debug("window icon unavailable", "error", err)
+	}
 	a.mu.Lock()
 	a.win = w
 	a.mu.Unlock()
@@ -138,46 +142,6 @@ func (a *App) registerShortcuts() {
 	}, func() { a.ShowWindow() })
 	if err != nil {
 		a.log.Debug("global shortcut unavailable", "error", err)
-	}
-}
-
-func trayIconPNG() []byte {
-	const size = 32
-	img := image.NewRGBA(image.Rect(0, 0, size, size))
-	accent := color.RGBA{R: 0x2f, G: 0x7d, B: 0xf6, A: 0xff}
-	white := color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
-	for y := 0; y < size; y++ {
-		for x := 0; x < size; x++ {
-			dx, dy := float64(x)-15.5, float64(y)-15.5
-			if dx*dx+dy*dy <= 14.5*14.5 {
-				img.SetRGBA(x, y, accent)
-			}
-		}
-	}
-	// A simple mouse-arrow silhouette.
-	pts := []image.Point{{10, 8}, {10, 23}, {14, 19}, {17, 25}, {20, 23}, {17, 18}, {22, 18}}
-	for i := 0; i < len(pts)-2; i++ {
-		fillTriangle(img, pts[0], pts[i+1], pts[i+2], white)
-	}
-	var buf bytes.Buffer
-	_ = png.Encode(&buf, img)
-	return buf.Bytes()
-}
-
-func fillTriangle(img *image.RGBA, a, b, c image.Point, col color.RGBA) {
-	minX, maxX := min(a.X, b.X, c.X), max(a.X, b.X, c.X)
-	minY, maxY := min(a.Y, b.Y, c.Y), max(a.Y, b.Y, c.Y)
-	sign := func(p1, p2, p3 image.Point) int { return (p1.X-p3.X)*(p2.Y-p3.Y) - (p2.X-p3.X)*(p1.Y-p3.Y) }
-	for y := minY; y <= maxY; y++ {
-		for x := minX; x <= maxX; x++ {
-			p := image.Pt(x, y)
-			d1, d2, d3 := sign(p, a, b), sign(p, b, c), sign(p, c, a)
-			hasNeg := d1 < 0 || d2 < 0 || d3 < 0
-			hasPos := d1 > 0 || d2 > 0 || d3 > 0
-			if !(hasNeg && hasPos) {
-				img.SetRGBA(x, y, col)
-			}
-		}
 	}
 }
 
