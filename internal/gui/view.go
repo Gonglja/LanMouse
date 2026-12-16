@@ -388,8 +388,7 @@ func (a *App) workspace(role string) {
 
 func (a *App) sidebar(role string) {
 	ui.Column().Style(sidebarStyle).Children(func() {
-		// Brand block, as in the redesign: an accent logo chip with the app
-		// name and version beside it.
+		// Brand block: the app logo and name.
 		ui.Row().Style(s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(10), s.Align(s.Center), s.Padding(4, 8))).Children(func() {
 			// Just the app icon itself, no colored chip around it.
 			if bmp := brandBitmap(); bmp != nil {
@@ -397,10 +396,7 @@ func (a *App) sidebar(role string) {
 			} else {
 				ui.Text("🐁").Style(s.Of(s.FontSize(22)))
 			}
-			ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(0))).Children(func() {
-				ui.Text("Lan Mouse").Style(s.Of(s.FontSize(14), s.FontWeight(s.Semibold), s.SingleLine(true)))
-				ui.Text(fmt.Sprintf("%s v%s", tr("Keyboard & mouse sharing"), version.Version)).Style(smallStyle)
-			})
+			ui.Text("Lan Mouse").Style(s.Of(s.FontSize(14), s.FontWeight(s.Semibold), s.SingleLine(true)))
 		})
 		a.roleTabs()
 		// Flat navigation without section headers: one quiet item per page,
