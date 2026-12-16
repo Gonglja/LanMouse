@@ -2,20 +2,22 @@ package gui
 
 import (
 	"fmt"
+	"math"
 	"sync"
 	"time"
 
+	"github.com/Gonglja/LanMouse/internal/filetransfer"
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 const (
-	ballWindowWidth = 208
-	ballRowHeight   = 44
-	ballRowGap      = 8
-	ballMsgHeight   = 18
-	ballMargin      = 24
+	ballWindowWidth = 140
+	ballRowHeight   = 32
+	ballRowGap      = 5
+	ballMsgHeight   = 13
+	ballMargin      = 20
 )
 
 // floatingBallState tracks the transient send message shown under the
@@ -27,11 +29,9 @@ type floatingBallState struct {
 }
 
 var (
-	deviceRowIdleStyle = s.Of(s.Width(s.Fill), s.Height(ballRowHeight), s.Direction(s.Horizontal), s.Gap(8),
-		s.Align(s.Center), s.Padding(0, 12), s.Radius(12), s.Background(s.Palette.Surface),
+	deviceRowIdleStyle = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Radius(8), s.Background(s.Palette.Surface),
 		s.BorderWidth(1), s.BorderColor(s.Palette.Border))
-	deviceRowActiveStyle = s.Of(s.Width(s.Fill), s.Height(ballRowHeight), s.Direction(s.Horizontal), s.Gap(8),
-		s.Align(s.Center), s.Padding(0, 12), s.Radius(12), s.Background(s.Palette.SurfaceHover),
+	deviceRowActiveStyle = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Radius(8), s.Background(s.Palette.SurfaceHover),
 		s.BorderWidth(1), s.BorderColor(s.Palette.Accent))
 )
 
@@ -48,8 +48,30 @@ func (a *App) deviceRowCount() int {
 	return n
 }
 
+// activeTransfersOf returns the transfers that are still running.
+func activeTransfersOf(transfers []filetransfer.Progress) []filetransfer.Progress {
+	var out []filetransfer.Progress
+	for _, p := range transfers {
+		if p.State == filetransfer.TransferActive {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// countActiveTransfers returns how many transfers are still running.
+func countActiveTransfers(transfers []filetransfer.Progress) int {
+	n := 0
+	for _, p := range transfers {
+		if p.State == filetransfer.TransferActive {
+			n++
+		}
+	}
+	return n
+}
+
 // ballWindowHeight returns the height of the floating list with rows device
-// rows and the optional send message line under them.
+// rows and the optional message line below.
 func ballWindowHeight(rows int, withMsg bool) int {
 	if rows < 1 {
 		rows = 1
@@ -59,6 +81,19 @@ func ballWindowHeight(rows int, withMsg bool) int {
 		h += ballRowGap + ballMsgHeight
 	}
 	return h
+}
+
+// deviceProgress returns the share of the active transfer that targets name,
+// or -1 when no transfer is running for it. On the client every active
+// transfer is with the server.
+func (a *App) deviceProgress(name string, transfers []filetransfer.Progress) float64 {
+	client := a.isClient()
+	for _, p := range transfers {
+		if client || p.Peer == name {
+			return transferPercent(p)
+		}
+	}
+	return -1
 }
 
 func (a *App) ballWindow() *mygo.Window {
@@ -203,26 +238,59 @@ func (a *App) ballSend(name string, files []string, send func([]string) error) {
 	a.showBallMsg(msg, 2500*time.Millisecond)
 }
 
-// deviceRow renders one connected device as a drag-and-drop target.
+// deviceRow renders one connected device as a drag-and-drop target. While a
+// transfer to it runs, a translucent accent fill sweeps across the row behind
+// the name like a highlighter, with the percentage at the right.
 func (a *App) deviceRow(name string, send func([]string) error) ui.Element {
 	over := ui.NewSignal(false)
-	return ui.Row().Style(s.Dynamic(func() s.Attr {
-		if over.Get() {
-			return deviceRowActiveStyle
-		}
-		return deviceRowIdleStyle
-	})).OnFileDragOver(func(v bool) {
-		over.Set(v)
-	}).OnFileDrop(func(files []string) {
+	return ui.ZStack().Style(s.Of(s.Width(s.Fill), s.Height(ballRowHeight), s.Justify(s.Start), s.Align(s.Center))).
+		DragWindow().OnWindowDoubleClick(func() { a.chooseBallFiles(name) }).
+		OnFileDragOver(func(v bool) {
+			over.Set(v)
+		}).OnFileDrop(func(files []string) {
 		over.Set(false)
 		a.ballSend(name, files, send)
 	}).Children(func() {
-		ui.Text("●").Style(s.Of(s.FontSize(10), s.TextColor(s.Palette.Accent)))
-		ui.Text(name).Style(s.Of(s.FontWeight(s.Medium), s.Grow(1))).Style(s.SingleLine(true))
-		ui.Show(func() bool { return over.Get() }, func() {
-			ui.Text(tr("Drop here")).Style(smallStyle)
-		}, func() {
-			ui.Text("⇩").Style(s.Of(s.FontSize(14), s.TextColor(s.Palette.TextMuted)))
+		ui.Row().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Radius(8), s.Background(s.Palette.Surface)))
+		// Highlighter fill: sweeps left to right with the transfer.
+		ui.Row().Style(s.Dynamic(func() s.Attr {
+			percent := a.deviceProgress(name, a.activeTransfers.Get())
+			if percent < 0 {
+				return s.Of(s.Width(0), s.Height(0))
+			}
+			if percent < 0.02 {
+				percent = 0.02
+			}
+			return s.Of(s.Width(float32(ballWindowWidth)*float32(percent)), s.Height(s.Fill), s.Radius(8),
+				s.Background(s.Palette.Accent.Alpha(0.32)))
+		}))
+		ui.Row().Style(s.Dynamic(func() s.Attr {
+			if over.Get() {
+				return s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Direction(s.Horizontal), s.Gap(5),
+					s.Align(s.Center), s.Padding(0, 8), s.Radius(8), s.BorderWidth(1), s.BorderColor(s.Palette.Accent))
+			}
+			return s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Direction(s.Horizontal), s.Gap(5),
+				s.Align(s.Center), s.Padding(0, 8), s.Radius(8), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+		})).Children(func() {
+			ui.Text("●").Style(s.Of(s.FontSize(7), s.TextColor(s.Palette.Accent)))
+			ui.Text(name).Style(s.Of(s.FontSize(12), s.FontWeight(s.Medium), s.Grow(1))).Style(s.SingleLine(true))
+			ui.Show(func() bool { return over.Get() }, func() {
+				ui.Text(tr("Drop here")).Style(smallStyle)
+			}, func() {
+				ui.Show(func() bool {
+					return a.deviceProgress(name, a.activeTransfers.Get()) >= 0
+				}, func() {
+					ui.Text(func() string {
+						percent := a.deviceProgress(name, a.activeTransfers.Get())
+						if percent < 0 {
+							percent = 0
+						}
+						return fmt.Sprintf("%d%%", int(math.Round(percent*100)))
+					}).Style(s.Of(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(s.Palette.Accent)))
+				}, func() {
+					ui.Text("⇩").Style(s.Of(s.FontSize(11), s.TextColor(s.Palette.TextMuted)))
+				})
+			})
 		})
 	})
 }
@@ -231,7 +299,7 @@ func (a *App) deviceRow(name string, send func([]string) error) ui.Element {
 // disconnected state.
 func (a *App) devicePlaceholderRow(name, hint string) ui.Element {
 	return ui.Row().Style(deviceRowIdleStyle).Children(func() {
-		ui.Text(name).Style(s.Of(s.FontWeight(s.Medium), s.Grow(1), s.TextColor(s.Palette.TextMuted))).Style(s.SingleLine(true))
+		ui.Text(name).Style(s.Of(s.FontSize(12), s.FontWeight(s.Medium), s.Grow(1), s.TextColor(s.Palette.TextMuted))).Style(s.SingleLine(true))
 		if hint != "" {
 			ui.Text(hint).Style(smallStyle).Style(s.SingleLine(true))
 		}
@@ -245,7 +313,8 @@ func (a *App) floatingBallView() {
 	// The root element paints the theme background by default; keep the
 	// window clear so only the device rows are visible.
 	ui.Current().Root().Style(s.Background(s.Transparent))
-	ui.Column().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Transparent), s.Justify(s.End), s.Gap(ballRowGap))).Children(func() {
+	ui.Column().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Transparent), s.Justify(s.End), s.Gap(ballRowGap), s.Cursor(s.CursorGrab))).
+		DragWindow().OnWindowDoubleClick(func() {}).Children(func() {
 		if a.isClient() {
 			ui.Show(func() bool { return a.serverOnline.Get() }, func() {
 				a.deviceRow(tr("Server"), a.sendFiles)
@@ -268,6 +337,33 @@ func (a *App) floatingBallView() {
 			ui.Text(a.ballMsg.Get()).Style(smallStyle).Style(s.SingleLine(true))
 		})
 	})
+}
+
+// ballSendFor returns the send function for a device name.
+func (a *App) ballSendFor(name string) func([]string) error {
+	if a.isClient() {
+		return a.sendFiles
+	}
+	return func(files []string) error { return a.sendFilesTo(files, name) }
+}
+
+// chooseBallFiles opens the system file dialog and sends the selected files
+// to the device that was double-clicked.
+func (a *App) chooseBallFiles(name string) {
+	if name == "" {
+		return
+	}
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Parent:   a.currentWindow(),
+			Title:    tr("Choose files to send"),
+			Multiple: true,
+		})
+		if err != nil || len(paths) == 0 {
+			return
+		}
+		a.ballSend(name, paths, a.ballSendFor(name))
+	}()
 }
 
 // startFloatingBall is called by Run once the app is ready.

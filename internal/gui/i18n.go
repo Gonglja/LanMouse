@@ -77,6 +77,7 @@ var zhHans = map[string]string{
 	"Choose receive folder":             "选择接收目录",
 	"Folder for forced receives. Leave empty to use the inbox.":     "强制接收文件保存的目录，留空则使用收件箱。",
 	"File transfer settings take effect after restarting the core.": "文件传输设置重启核心后生效。",
+	"Choose files to send":              "选择要发送的文件",
 	"Send files to":                     "发送到",
 	"Drop here":                         "拖到这里",
 	"No computers connected":            "没有已连接的电脑",

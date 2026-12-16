@@ -159,6 +159,7 @@ type App struct {
 	listenModeText    *ui.Signal[string]
 	logText           *ui.Signal[string]
 	transfers         *ui.Signal[[]filetransfer.Progress]
+	activeTransfers   *ui.Signal[[]filetransfer.Progress]
 	receivedFiles     *ui.Signal[[]filetransfer.ReceivedFile]
 	connectedClients  *ui.Signal[[]string]
 	notice            *ui.Signal[string]
@@ -318,6 +319,7 @@ func (a *App) initSignals() {
 	a.listenModeText = ui.NewSignal("")
 	a.logText = ui.NewSignal("")
 	a.transfers = ui.NewSignalFunc([]filetransfer.Progress(nil), nil)
+	a.activeTransfers = ui.NewSignalFunc([]filetransfer.Progress(nil), nil)
 	a.receivedFiles = ui.NewSignalFunc([]filetransfer.ReceivedFile(nil), nil)
 	a.connectedClients = ui.NewSignalFunc([]string(nil), nil)
 	a.notice = ui.NewSignal("")
@@ -1509,6 +1511,7 @@ func (a *App) applySnapshot(s snapshot) {
 	a.listenModeText.Set(s.listenMode)
 	a.logText.Set(s.logs)
 	a.transfers.Set(s.transfers)
+	a.activeTransfers.Set(activeTransfersOf(s.transfers))
 	a.receivedFiles.Set(s.received)
 	prevClients := a.connectedClients.Peek()
 	prevOnline := a.serverOnline.Peek()

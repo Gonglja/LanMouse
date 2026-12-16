@@ -223,6 +223,61 @@ func TestBallWindowHeightRowsAndMessage(t *testing.T) {
 	}
 }
 
+func TestFloatingBallFileChooserTitleTranslation(t *testing.T) {
+	prev := currentUILang()
+	t.Cleanup(func() { setUILang(prev) })
+	setUILang("zh-Hans")
+	if got := tr("Choose files to send"); got == "Choose files to send" || got == "" {
+		t.Fatalf("missing zh-Hans translation for file chooser title: %q", got)
+	}
+	setUILang("en")
+}
+
+func TestFloatingBallViewShowsTransferProgress(t *testing.T) {
+	prev := currentUILang()
+	setUILang("en")
+	t.Cleanup(func() { setUILang(prev) })
+	a, err := New(filepath.Join(t.TempDir(), "settings.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.connectedClients.Set([]string{"laptop", "phone"})
+	all := []filetransfer.Progress{
+		{ID: 1, Direction: filetransfer.DirectionSend, Peer: "laptop", Done: 45, Total: 100, State: filetransfer.TransferActive},
+		{ID: 2, Direction: filetransfer.DirectionReceive, Peer: "phone", Done: 10, Total: 10, State: filetransfer.TransferDone},
+	}
+	if got := countActiveTransfers(all); got != 1 {
+		t.Fatalf("active transfers = %d, want 1", got)
+	}
+	active := activeTransfersOf(all)
+	a.activeTransfers.Set(active)
+	if got := a.deviceProgress("laptop", active); got < 0.44 || got > 0.46 {
+		t.Fatalf("laptop progress = %v, want 0.45", got)
+	}
+	if got := a.deviceProgress("phone", active); got != -1 {
+		t.Fatalf("phone progress = %v, want -1", got)
+	}
+	tt := ui.NewTester(a.floatingBallView, ballWindowWidth, 400)
+	texts := joined(tt)
+	for _, want := range []string{"laptop", "45%", "phone", "⇩"} {
+		if !strings.Contains(texts, want) {
+			t.Fatalf("floating widget missing %q: %s", want, texts)
+		}
+	}
+	if strings.Contains(texts, "Receiving from phone") {
+		t.Fatalf("finished transfer should not show progress: %s", texts)
+	}
+
+	client, err := New(filepath.Join(t.TempDir(), "settings.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.role.Set("client")
+	if got := client.deviceProgress("Server", active); got < 0.44 || got > 0.46 {
+		t.Fatalf("client progress = %v, want 0.45", got)
+	}
+}
+
 func TestSettingsExposeFileTransferOptions(t *testing.T) {
 	prev := currentUILang()
 	setUILang("en")
