@@ -246,6 +246,14 @@ var zhHans = map[string]string{
 	"Record a shortcut or edit the condition expression, such as keystroke(Control+Alt+F9) or and(active, screen(laptop)). Rules are stored in server.yaml.": "录制快捷键或直接编辑条件表达式，例如 keystroke(Control+Alt+F9) 或 and(active, screen(laptop))。规则保存在 server.yaml 中。",
 
 	// Settings
+	"General":          "通用",
+	"Advanced settings": "高级设置",
+	"Network":          "网络",
+	"Options":          "选项",
+	"Commands":         "命令",
+	"Start automatically when you sign in, using the last role.": "登录系统时自动启动，并使用上次的模式。",
+	"Sync clipboard with clients.":                               "与客户端同步剪贴板。",
+	"Keep the computer awake while running.":                    "运行期间保持电脑唤醒。",
 	"Core & network":              "核心与网络",
 	"Listen interface":            "监听网卡",
 	"0.0.0.0 (all interfaces)":    "0.0.0.0（所有网卡）",

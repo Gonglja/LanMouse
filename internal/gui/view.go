@@ -702,8 +702,15 @@ func hotkeyActionKindList() []string {
 	}
 }
 
+func (a *App) advancedSection(title string, body func()) {
+	ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(8))).Children(func() {
+		ui.Text(title).Style(sectionStyle)
+		body()
+	})
+}
+
 func (a *App) settingsView() {
-	card(tr("Language"), func() {
+	card(tr("General"), func() {
 		ui.Form(func() {
 			ui.Field(tr("Interface language"), func() {
 				ui.SelectNamed(a.lang, []string{"zh-Hans", "en"}, languageName).Label(tr("Interface language"))
@@ -713,9 +720,8 @@ func (a *App) settingsView() {
 			primaryAction(tr("Apply language"), nil, a.applyLanguage)
 			ui.Text(a.notice).Style(s.Grow(1), mutedStyle)
 		})
-	})
-	card(tr("Startup"), func() {
-		a.toggleRowChange(tr("Launch at login"), tr("Start Lan Mouse automatically when you sign in, using the last role."), a.autoStart, a.onAutoStartToggled)
+		ui.Divider()
+		a.toggleRowChange(tr("Launch at login"), tr("Start automatically when you sign in, using the last role."), a.autoStart, a.onAutoStartToggled)
 	})
 	if runtime.GOOS == "windows" {
 		card(tr("Windows lock screen input"), func() {
@@ -744,52 +750,61 @@ func (a *App) settingsView() {
 				})
 				ui.Field(tr("Port"), func() { ui.TextInput(a.port).Placeholder("24800").Label(tr("Port")).Style(s.Width(140)) })
 				ui.Field(tr("Log level"), func() { ui.Select(a.logLevel, []string{"debug", "info", "warn", "error"}).Label(tr("Log level")) })
-				ui.Field(tr("Keep-alive interval (ms)"), func() {
-					ui.TextInput(a.heartbeat).Placeholder("5000").Label(tr("Keep-alive interval ms")).Style(s.Width(160))
-				})
 			})
 			ui.Divider()
-			a.toggleRow(tr("Prevent sleep while sharing"), tr("Keep the computer awake while Lan Mouse is running."), a.preventSleep)
-			a.toggleRow(tr("Server keep-alive"), tr("Send periodic CALV keep-alives and disconnect dead clients."), a.heartbeatOn)
-			a.toggleRow(tr("Enable QUIC transport"), tr("Serve the wire protocol over QUIC (UDP) on the same port as TCP; requires TLS."), a.quicEnabled)
-			a.toggleRow(tr("Win32 keep foreground"), tr("Ask Windows to keep the server process responsive for global hooks."), a.win32Foreground)
-		})
-		card(tr("Server options"), func() {
-			ui.Form(func() {
-				ui.Field(tr("Protocol"), func() {
-					ui.SelectNamed(a.protocolName, []string{"barrier", "synergy"}, func(v string) string {
-						if v == "synergy" {
-							return "Synergy"
-						}
-						return "Barrier"
-					}).Label(tr("Protocol"))
+			a.toggleRow(tr("Share clipboard"), tr("Sync clipboard with clients."), a.clipboardOn)
+			a.toggleRow(tr("Prevent sleep while sharing"), tr("Keep the computer awake while running."), a.preventSleep)
+			ui.Divider()
+			ui.Collapsible(tr("Advanced settings"), a.advancedOpen, func() {
+				a.advancedSection(tr("Network"), func() {
+					ui.Form(func() {
+						ui.Field(tr("Keep-alive interval (ms)"), func() {
+							ui.TextInput(a.heartbeat).Placeholder("5000").Label(tr("Keep-alive interval ms")).Style(s.Width(160))
+						})
+					})
+					a.toggleRow(tr("Server keep-alive"), "", a.heartbeatOn)
+					a.toggleRow(tr("Enable QUIC transport"), "", a.quicEnabled)
+					a.toggleRow(tr("Win32 keep foreground"), "", a.win32Foreground)
 				})
-				ui.Field(tr("Clipboard limit (MB)"), func() {
-					ui.TextInput(a.clipboardSize).Placeholder("100").Label(tr("Clipboard limit MB")).Style(s.Width(160))
-					ui.Text(tr("Text, HTML and bitmap clipboards are capped at 100 MB.")).Style(smallStyle)
+				a.advancedSection(tr("Options"), func() {
+					ui.Form(func() {
+						ui.Field(tr("Protocol"), func() {
+							ui.SelectNamed(a.protocolName, []string{"barrier", "synergy"}, func(v string) string {
+								if v == "synergy" {
+									return "Synergy"
+								}
+								return "Barrier"
+							}).Label(tr("Protocol"))
+						})
+						ui.Field(tr("Clipboard limit (MB)"), func() {
+							ui.TextInput(a.clipboardSize).Placeholder("100").Label(tr("Clipboard limit MB")).Style(s.Width(160))
+						})
+						ui.Field(tr("Switch delay (ms)"), func() {
+							ui.TextInput(a.switchDelay).Placeholder("250").Label(tr("Switch delay ms")).Style(s.Width(160))
+						})
+						ui.Field(tr("Double-tap delay (ms)"), func() {
+							ui.TextInput(a.doubleTap).Placeholder("250").Label(tr("Double-tap delay ms")).Style(s.Width(160))
+						})
+					})
+					a.toggleRow(tr("Relative mouse moves"), "", a.relativeMoves)
+					a.toggleRow(tr("Enable switch delay"), "", a.enableDelay)
+					a.toggleRow(tr("Enable double-tap switch"), "", a.enableDoubleTap)
+					a.toggleRow(tr("Default lock to computer"), "", a.defaultLock)
+					a.toggleRow(tr("Disable lock to computer"), "", a.disableLock)
 				})
-				ui.Field(tr("Switch delay (ms)"), func() {
-					ui.TextInput(a.switchDelay).Placeholder("250").Label(tr("Switch delay ms")).Style(s.Width(160))
-				})
-				ui.Field(tr("Double-tap delay (ms)"), func() {
-					ui.TextInput(a.doubleTap).Placeholder("250").Label(tr("Double-tap delay ms")).Style(s.Width(160))
-				})
-				ui.Field(tr("Enter command"), func() {
-					ui.TextInput(a.enterCommand).Placeholder(tr("command run when cursor enters this computer")).Label(tr("Enter command"))
-				})
-				ui.Field(tr("Exit command"), func() {
-					ui.TextInput(a.exitCommand).Placeholder(tr("command run when cursor leaves this computer")).Label(tr("Exit command"))
+				a.advancedSection(tr("Commands"), func() {
+					ui.Form(func() {
+						ui.Field(tr("Enter command"), func() {
+							ui.TextInput(a.enterCommand).Placeholder(tr("command run when cursor enters this computer")).Label(tr("Enter command"))
+						})
+						ui.Field(tr("Exit command"), func() {
+							ui.TextInput(a.exitCommand).Placeholder(tr("command run when cursor leaves this computer")).Label(tr("Exit command"))
+						})
+					})
+					a.toggleRow(tr("Run enter command"), "", a.enableEnter)
+					a.toggleRow(tr("Run exit command"), "", a.enableExit)
 				})
 			})
-			ui.Divider()
-			a.toggleRow(tr("Share clipboard"), tr("Synchronize text, HTML and bitmap clipboard data with clients."), a.clipboardOn)
-			a.toggleRow(tr("Relative mouse moves"), tr("Send relative pointer motion instead of absolute coordinates."), a.relativeMoves)
-			a.toggleRow(tr("Enable switch delay"), tr("Wait before switching to an adjacent computer."), a.enableDelay)
-			a.toggleRow(tr("Enable double-tap switch"), tr("Require a double tap at a screen edge to switch."), a.enableDoubleTap)
-			a.toggleRow(tr("Default lock to computer"), tr("Start with the cursor locked to the active screen."), a.defaultLock)
-			a.toggleRow(tr("Disable lock to computer"), tr("Prevent locking the cursor to a single computer."), a.disableLock)
-			a.toggleRow(tr("Run enter command"), tr("Run the configured enter command on screen entry."), a.enableEnter)
-			a.toggleRow(tr("Run exit command"), tr("Run the configured exit command on screen exit."), a.enableExit)
 		})
 	} else {
 		card(tr("Client & network"), func() {
@@ -797,26 +812,32 @@ func (a *App) settingsView() {
 				ui.Field(tr("Computer name"), func() { ui.TextInput(a.computerName).Placeholder("my-computer").Label(tr("Computer name")) })
 				ui.Field(tr("Port"), func() { ui.TextInput(a.port).Placeholder("24800").Label(tr("Port")).Style(s.Width(140)) })
 				ui.Field(tr("Remote server"), func() { ui.TextInput(a.remoteHost).Placeholder("192.168.1.10").Label(tr("Remote server")) })
-				ui.Field(tr("Reconnect interval"), func() {
-					ui.TextInput(a.retryInterval).Placeholder("1000").Label(tr("Reconnect interval (ms)")).Style(s.Width(160))
-				})
-				ui.Field(tr("Log level"), func() { ui.Select(a.logLevel, []string{"debug", "info", "warn", "error"}).Label(tr("Log level")) })
 			})
 			ui.Divider()
-			a.toggleRow(tr("Prevent sleep while sharing"), tr("Keep the computer awake while Lan Mouse is running."), a.preventSleep)
-			a.toggleRow(tr("Enable QUIC transport"), tr("Try QUIC (UDP) first and fall back to TCP when the server does not support it; requires TLS."), a.quicEnabled)
-		})
-		card(tr("Client options"), func() {
-			ui.Form(func() {
-				ui.Field(tr("Horizontal scroll scale"), func() {
-					ui.TextInput(a.xScale).Placeholder("1").Label(tr("Horizontal scroll scale")).Style(s.Width(160))
-				})
-				ui.Field(tr("Vertical scroll scale"), func() { ui.TextInput(a.yScale).Placeholder("1").Label(tr("Vertical scroll scale")).Style(s.Width(160)) })
-			})
+			a.toggleRow(tr("Prevent sleep while sharing"), tr("Keep the computer awake while running."), a.preventSleep)
 			ui.Divider()
-			a.toggleRow(tr("Language synchronization"), tr("Apply language layout changes sent by the server (LSYN)."), a.languageSync)
-			a.toggleRow(tr("Invert horizontal scroll"), tr("Reverse horizontal wheel direction."), a.invertX)
-			a.toggleRow(tr("Invert vertical scroll"), tr("Reverse vertical wheel direction."), a.invertY)
+			ui.Collapsible(tr("Advanced settings"), a.advancedOpen, func() {
+				a.advancedSection(tr("Network"), func() {
+					ui.Form(func() {
+						ui.Field(tr("Reconnect interval"), func() {
+							ui.TextInput(a.retryInterval).Placeholder("1000").Label(tr("Reconnect interval (ms)")).Style(s.Width(160))
+						})
+						ui.Field(tr("Log level"), func() { ui.Select(a.logLevel, []string{"debug", "info", "warn", "error"}).Label(tr("Log level")) })
+					})
+					a.toggleRow(tr("Enable QUIC transport"), "", a.quicEnabled)
+				})
+				a.advancedSection(tr("Options"), func() {
+					ui.Form(func() {
+						ui.Field(tr("Horizontal scroll scale"), func() {
+							ui.TextInput(a.xScale).Placeholder("1").Label(tr("Horizontal scroll scale")).Style(s.Width(160))
+						})
+						ui.Field(tr("Vertical scroll scale"), func() { ui.TextInput(a.yScale).Placeholder("1").Label(tr("Vertical scroll scale")).Style(s.Width(160)) })
+					})
+					a.toggleRow(tr("Language synchronization"), "", a.languageSync)
+					a.toggleRow(tr("Invert horizontal scroll"), "", a.invertX)
+					a.toggleRow(tr("Invert vertical scroll"), "", a.invertY)
+				})
+			})
 		})
 	}
 	card(tr("Updates"), func() {
