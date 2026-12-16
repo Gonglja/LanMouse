@@ -12,6 +12,7 @@ app/                role startup, TLS identity, IPC wiring
         +--> internal/server    primary protocol state machine, edge routing
         +--> internal/client    secondary protocol state machine, input synthesis
         +--> internal/protocol  framing, messages, clipboard chunking
+        +--> internal/filetransfer streaming DFS drag-and-drop file transfer
         +--> internal/transport TCP/QUIC listeners and dialers (net.Conn streams)
         +--> internal/config    YAML settings, paths, settings manager
         +--> internal/input     platform keyboard/mouse/clipboard backends
@@ -29,7 +30,10 @@ serverconfig/               YAML server links/options/hotkeys config
 - Input events are delivered through bounded channels to prevent blocking the
   OS hook thread.
 - Clipboard transfers use per-connection write locks; a lock is not held while
-  reading the local clipboard.
+  reading the local clipboard. Clipboard data is limited to text, HTML and
+  bitmap; files are never read from or written to the system clipboard.
+- File transfers use DFTR messages with per-packet write locks and stream from
+  disk; received files stay in per-peer receive directories for the inbox.
 - IPC connections are independent goroutines.
 
 ## Wire format

@@ -4,8 +4,8 @@ import (
 	"errors"
 	"runtime"
 
-	"github.com/egoist/mygo"
 	"github.com/Gonglja/LanMouse/internal/winservice"
+	"github.com/egoist/mygo"
 )
 
 // Test seams: GUI tests replace these so they never touch the SCM or UAC.

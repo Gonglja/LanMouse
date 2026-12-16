@@ -164,7 +164,8 @@ func (s *Session) Start(host string, port int, name, dataDir string) string {
 		ServerHosts: []string{host}, Port: port, TLSConfig: tlsCfg,
 		QUIC: quic, Name: name,
 		ReconnectMin: time.Second, ReconnectMax: 10 * time.Second,
-		OnError: func(err error) { s.onClientError(host, err) },
+		DisableFileTransfer: true,
+		OnError:             func(err error) { s.onClientError(host, err) },
 	})
 	s.mu.Lock()
 	s.client = cl

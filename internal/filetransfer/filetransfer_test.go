@@ -1,10 +1,11 @@
-package fileclip
+package filetransfer
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
-	"time"
 
 	"github.com/Gonglja/LanMouse/internal/protocol"
 )
@@ -66,7 +67,7 @@ func TestTakeSnapshotAndRoundTrip(t *testing.T) {
 	if !foundEmpty {
 		t.Fatalf("empty directory marker missing: %+v", snap.Files)
 	}
-	recv := NewReceiver(t.TempDir(), protocol.MaxFileClipboardSize)
+	recv := NewReceiver(t.TempDir(), protocol.MaxFileTransferSize)
 	msgs, events := transfer(t, snap, recv)
 	if len(msgs) == 0 || msgs[0].Kind != protocol.FileTransferStart {
 		t.Fatalf("first message is not Start: %+v", msgs)
@@ -93,15 +94,22 @@ func TestTakeSnapshotAndRoundTrip(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(recv.lastDir, "dir", "empty")); err != nil {
 		t.Fatalf("empty directory not restored: %v", err)
 	}
-	// Starting a new transfer replaces the previous directory.
+	// Starting a new transfer keeps the previous directory so inbox entries
+	// from the same session remain usable for drag-out.
 	oldDir := recv.lastDir
 	snap2, _ := TakeSnapshot([]string{filepath.Join(src, "one.txt")})
 	_, events2 := transfer(t, snap2, recv)
 	if !events2[len(events2)-1].Complete {
 		t.Fatal("second transfer failed")
 	}
-	if _, err := os.Stat(oldDir); !os.IsNotExist(err) {
-		t.Fatalf("previous transfer directory was not cleaned: %v", err)
+	if recv.lastDir == oldDir {
+		t.Fatal("second transfer reused the previous directory")
+	}
+	if _, err := os.Stat(oldDir); err != nil {
+		t.Fatalf("previous transfer directory was removed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(oldDir, "one.txt")); err != nil {
+		t.Fatalf("previous received file was removed: %v", err)
 	}
 }
 
@@ -122,7 +130,7 @@ func TestSnapshotDuplicateBaseNames(t *testing.T) {
 func TestReceiverRejectsUnsafePathsAndOversize(t *testing.T) {
 	base := t.TempDir()
 	for _, bad := range []string{"../evil.txt", "/abs.txt", "a/../../b", `a\b`, "C:/x", "dir//x", "a:b"} {
-		recv := NewReceiver(base, protocol.MaxFileClipboardSize)
+		recv := NewReceiver(base, protocol.MaxFileTransferSize)
 		msg := protocol.FileStartMessage(1, 3, []protocol.FileEntry{{Path: bad, Size: 3}})
 		ev := recv.Handle(msg)
 		if !ev.Cancel || ev.Err == nil {
@@ -202,7 +210,7 @@ func TestTransferPreservesTopLevelDirectoryAndEmptyDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	recv := NewReceiver(t.TempDir(), protocol.MaxFileClipboardSize)
+	recv := NewReceiver(t.TempDir(), protocol.MaxFileTransferSize)
 	_, events := transfer(t, snap, recv)
 	if ev := events[len(events)-1]; !ev.Complete || ev.Err != nil {
 		t.Fatalf("transfer failed: %+v", ev)
@@ -233,7 +241,7 @@ func TestTransferPreservesPreviousFilesUntilNewCompletes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	recv := NewReceiver(t.TempDir(), protocol.MaxFileClipboardSize)
+	recv := NewReceiver(t.TempDir(), protocol.MaxFileTransferSize)
 	_, events := transfer(t, firstSnap, recv)
 	if ev := events[len(events)-1]; !ev.Complete {
 		t.Fatalf("first transfer failed: %+v", ev)
@@ -243,7 +251,7 @@ func TestTransferPreservesPreviousFilesUntilNewCompletes(t *testing.T) {
 		t.Fatalf("first files = %v", oldFiles)
 	}
 
-	// A rejected start must not delete the clipboard files that are in use.
+	// A rejected start must not delete previously received files.
 	bad := protocol.FileStartMessage(99, 3, []protocol.FileEntry{{Path: "../evil.txt", Size: 3}})
 	if ev := recv.Handle(bad); !ev.Cancel || ev.Err == nil {
 		t.Fatalf("unsafe start accepted: %+v", ev)
@@ -280,20 +288,21 @@ func TestTransferPreservesPreviousFilesUntilNewCompletes(t *testing.T) {
 		t.Fatalf("previous files removed after canceled transfer: %v", err)
 	}
 
-	// Completing a new transfer replaces the previous directory.
+	// Completing a new transfer keeps the previous directory available so
+	// earlier inbox entries stay draggable out.
 	_, events2 := transfer(t, secondSnap, recv)
 	if ev := events2[len(events2)-1]; !ev.Complete {
 		t.Fatalf("second transfer failed: %+v", ev)
 	}
-	if _, err := os.Stat(oldFiles[0]); !os.IsNotExist(err) {
-		t.Fatalf("previous transfer directory was not cleaned: %v", err)
+	if _, err := os.Stat(oldFiles[0]); err != nil {
+		t.Fatalf("previous transfer files removed: %v", err)
 	}
 	if _, err := os.Stat(recv.Files()[0]); err != nil {
 		t.Fatalf("new transfer file missing: %v", err)
 	}
 }
 
-func TestNewReceiverKeepsLatestCompleteAndRemovesPartials(t *testing.T) {
+func TestNewReceiverRemovesPartialsAndKeepsCompletedDirs(t *testing.T) {
 	base := t.TempDir()
 	older := filepath.Join(base, "1-1")
 	newer := filepath.Join(base, "2-2")
@@ -306,25 +315,85 @@ func TestNewReceiverKeepsLatestCompleteAndRemovesPartials(t *testing.T) {
 	writeFile(t, filepath.Join(older, "old.txt"), []byte("old"))
 	writeFile(t, filepath.Join(newer, "new.txt"), []byte("new"))
 	writeFile(t, filepath.Join(partial, "part.txt"), []byte("part"))
-	oldTime := time.Now().Add(-time.Hour)
-	if err := os.Chtimes(older, oldTime, oldTime); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chtimes(newer, oldTime.Add(time.Minute), oldTime.Add(time.Minute)); err != nil {
-		t.Fatal(err)
-	}
-	recv := NewReceiver(base, protocol.MaxFileClipboardSize)
-	if _, err := os.Stat(older); !os.IsNotExist(err) {
-		t.Fatalf("older completed dir not removed: %v", err)
-	}
+	recv := NewReceiver(base, protocol.MaxFileTransferSize)
 	if _, err := os.Stat(partial); !os.IsNotExist(err) {
 		t.Fatalf("partial dir not removed: %v", err)
 	}
-	if _, err := os.Stat(newer); err != nil {
-		t.Fatalf("newest completed dir removed: %v", err)
+	for _, dir := range []string{older, newer} {
+		if _, err := os.Stat(dir); err != nil {
+			t.Fatalf("completed dir %s removed: %v", dir, err)
+		}
 	}
-	if got := recv.Files(); len(got) != 1 || filepath.Base(got[0]) != "new.txt" {
-		t.Fatalf("restored files = %v", got)
+	if got := recv.Files(); len(got) != 0 {
+		t.Fatalf("new receiver should start with an empty inbox, got %v", got)
+	}
+}
+
+func TestReceiverOnCompleteKeepsAllTransfers(t *testing.T) {
+	src := t.TempDir()
+	writeFile(t, filepath.Join(src, "a.txt"), []byte("a"))
+	snap, err := TakeSnapshot([]string{filepath.Join(src, "a.txt")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recv := NewReceiver(t.TempDir(), protocol.MaxFileTransferSize)
+	var completed [][]string
+	recv.OnComplete = func(id uint32, files []string) {
+		completed = append(completed, append([]string(nil), files...))
+	}
+	transfer(t, snap, recv)
+	writeFile(t, filepath.Join(src, "b.txt"), []byte("b"))
+	snap2, err := TakeSnapshot([]string{filepath.Join(src, "b.txt")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	transfer(t, snap2, recv)
+	if len(completed) != 2 {
+		t.Fatalf("OnComplete calls = %d, want 2", len(completed))
+	}
+	for i, files := range completed {
+		if len(files) != 1 {
+			t.Fatalf("completed[%d] = %v", i, files)
+		}
+		if _, err := os.Stat(files[0]); err != nil {
+			t.Fatalf("completed[%d] path no longer exists: %v", i, err)
+		}
+	}
+}
+
+func TestSendHonorsCancelBeforeFinalPacket(t *testing.T) {
+	src := t.TempDir()
+	writeFile(t, filepath.Join(src, "a.bin"), []byte("abcd"))
+	snap, err := TakeSnapshot([]string{filepath.Join(src, "a.bin")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	canceled := false
+	var packets [][]byte
+	err = snap.SendWithProgress(1, func(p []byte) error {
+		packets = append(packets, append([]byte(nil), p...))
+		return nil
+	}, func() bool { return canceled }, func(done, total uint64, current string, fileIndex int) {
+		canceled = true
+	})
+	if !errors.Is(err, ErrCanceled) {
+		t.Fatalf("SendWithProgress error = %v, want ErrCanceled", err)
+	}
+	for _, p := range packets {
+		if len(p) > 4 && p[4] == protocol.FileTransferEnd {
+			t.Fatal("sender wrote FileEnd after cancellation")
+		}
+	}
+}
+
+func TestSendRejectsPathLongerThanReceiverLimit(t *testing.T) {
+	snap := &Snapshot{Files: []File{{Path: strings.Repeat("x", maxRelativePathBytes+1)}}}
+	err := snap.Send(1, func([]byte) error {
+		t.Fatal("sender must not emit a manifest the receiver rejects")
+		return nil
+	}, nil)
+	if !errors.Is(err, protocol.ErrLimitExceeded) {
+		t.Fatalf("Send error = %v, want ErrLimitExceeded", err)
 	}
 }
 
@@ -358,39 +427,10 @@ func TestSnapshotSkipsSymlinks(t *testing.T) {
 }
 
 func TestReceiverReportsPeerCancel(t *testing.T) {
-	recv := NewReceiver(t.TempDir(), protocol.MaxFileClipboardSize)
+	recv := NewReceiver(t.TempDir(), protocol.MaxFileTransferSize)
 	ev := recv.Handle(protocol.FileCancelMessage(42))
 	if !ev.PeerCancel || ev.TransferID != 42 || ev.Err != nil {
 		t.Fatalf("cancel event = %+v", ev)
-	}
-}
-
-func TestSignatureChangesForNestedDirectoryChanges(t *testing.T) {
-	dir := t.TempDir()
-	nested := filepath.Join(dir, "sub", "a.txt")
-	writeFile(t, nested, []byte("a"))
-	s1 := Signature([]string{dir})
-	writeFile(t, nested, []byte("changed content"))
-	s2 := Signature([]string{dir})
-	if s1 == s2 {
-		t.Fatal("directory signature did not change after nested file update")
-	}
-	writeFile(t, filepath.Join(dir, "sub", "b.txt"), []byte("new"))
-	s3 := Signature([]string{dir})
-	if s2 == s3 {
-		t.Fatal("directory signature did not change after adding nested file")
-	}
-}
-
-func TestSignatureChangesWithContent(t *testing.T) {
-	dir := t.TempDir()
-	p := filepath.Join(dir, "a.txt")
-	writeFile(t, p, []byte("a"))
-	s1 := Signature([]string{p})
-	writeFile(t, p, []byte("ab"))
-	s2 := Signature([]string{p})
-	if s1 == s2 {
-		t.Fatal("signature did not change after file update")
 	}
 }
 
@@ -451,7 +491,7 @@ func TestReceiverProgressAndAbort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	recv := NewReceiver(t.TempDir(), protocol.MaxFileClipboardSize)
+	recv := NewReceiver(t.TempDir(), protocol.MaxFileTransferSize)
 	var started bool
 	var lastDone uint64
 	var progressCalls int
@@ -482,7 +522,7 @@ func TestReceiverProgressAndAbort(t *testing.T) {
 	}
 
 	// Abort removes an active partial transfer and reports its id.
-	recv2 := NewReceiver(t.TempDir(), protocol.MaxFileClipboardSize)
+	recv2 := NewReceiver(t.TempDir(), protocol.MaxFileTransferSize)
 	start := protocol.FileStartMessage(77, 4, []protocol.FileEntry{{Path: "x.bin", Size: 4}})
 	if ev := recv2.Handle(start); ev.Cancel || ev.Err != nil {
 		t.Fatalf("start failed: %+v", ev)
@@ -502,5 +542,83 @@ func TestReceiverProgressAndAbort(t *testing.T) {
 	}
 	if _, ok := recv2.Abort(0); ok {
 		t.Fatal("abort with no active transfer succeeded")
+	}
+}
+
+func TestReceiverSaveDirMovesCompletedFiles(t *testing.T) {
+	src := t.TempDir()
+	writeFile(t, filepath.Join(src, "report.pdf"), []byte("new report"))
+	writeFile(t, filepath.Join(src, "folder", "inner.txt"), []byte("inner"))
+	inbox := t.TempDir()
+	dest := filepath.Join(t.TempDir(), "received")
+	// A conflicting name must not be overwritten.
+	writeFile(t, filepath.Join(dest, "report.pdf"), []byte("old report"))
+	recv := NewReceiver(inbox, protocol.MaxFileTransferSize)
+	recv.SaveDir = dest
+	snap, err := TakeSnapshot([]string{filepath.Join(src, "report.pdf"), filepath.Join(src, "folder")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, events := transfer(t, snap, recv)
+	last := events[len(events)-1]
+	if !last.Complete || last.Err != nil {
+		t.Fatalf("transfer did not complete: %+v", last)
+	}
+	files := recv.Files()
+	if len(files) != 2 {
+		t.Fatalf("moved files = %v", files)
+	}
+	if filepath.Dir(files[0]) != dest || filepath.Base(files[0]) != "report (1).pdf" {
+		t.Fatalf("conflicting file was not renamed: %v", files)
+	}
+	if filepath.Base(files[1]) != "folder" {
+		t.Fatalf("folder = %v", files[1])
+	}
+	if got, err := os.ReadFile(files[0]); err != nil || string(got) != "new report" {
+		t.Fatalf("moved report = %q err=%v", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(files[1], "inner.txt")); err != nil || string(got) != "inner" {
+		t.Fatalf("moved inner = %q err=%v", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dest, "report.pdf")); err != nil || string(got) != "old report" {
+		t.Fatalf("existing report was overwritten: %q err=%v", got, err)
+	}
+	// The inbox keeps no leftover transfer directory after moving.
+	entries, err := os.ReadDir(inbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("inbox not cleaned after moving: %v", entries)
+	}
+	if recv.lastDir != dest {
+		t.Fatalf("lastDir = %q, want %q", recv.lastDir, dest)
+	}
+}
+
+func TestNormalizeReceiveModeAndRemoveReceived(t *testing.T) {
+	cases := map[string]string{
+		"":        ReceiveModeInbox,
+		"inbox":   ReceiveModeInbox,
+		"ask":     ReceiveModeConfirm,
+		"confirm": ReceiveModeConfirm,
+		"manual":  ReceiveModeConfirm,
+		"auto":    ReceiveModeForce,
+		"force":   ReceiveModeForce,
+		"bogus":   ReceiveModeInbox,
+	}
+	for in, want := range cases {
+		if got := NormalizeReceiveMode(in); got != want {
+			t.Fatalf("NormalizeReceiveMode(%q) = %q, want %q", in, got, want)
+		}
+	}
+	dir := t.TempDir()
+	file := filepath.Join(dir, "note.txt")
+	writeFile(t, file, []byte("x"))
+	if err := RemoveReceived([]string{file, ""}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatalf("rejected file still exists: %v", err)
 	}
 }

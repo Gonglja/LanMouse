@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/Gonglja/LanMouse/internal/config"
-	"github.com/Gonglja/LanMouse/internal/fileclip"
+	"github.com/Gonglja/LanMouse/internal/filetransfer"
 	"github.com/Gonglja/LanMouse/internal/input"
 	"github.com/Gonglja/LanMouse/internal/logging"
 	"github.com/Gonglja/LanMouse/internal/server"
@@ -85,12 +85,12 @@ func TestQUICDisabledWhenTLSDisabled(t *testing.T) {
 func TestStatusIncludesFileTransfers(t *testing.T) {
 	srv := server.New(server.Options{
 		Config: serverconfig.New(), Settings: config.New(), Input: input.NewNoop(), Log: logging.New("error", ""),
-		ClipboardEnabled: true, ClipboardFilesDir: t.TempDir(),
+		ClipboardEnabled: true, FileTransferDir: t.TempDir(),
 	})
 	core := &Core{Mode: ModeServer, Server: srv}
 	st := core.Status()
 	if !st.Running || len(st.FileTransfers) != 0 {
 		t.Fatalf("status file transfers = %+v", st)
 	}
-	var _ []fileclip.Progress = st.FileTransfers
+	var _ []filetransfer.Progress = st.FileTransfers
 }

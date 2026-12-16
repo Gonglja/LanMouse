@@ -183,6 +183,9 @@ const (
 	KeyCoreEnableExitCommand       = "core/enableExitCommand"
 	KeyCoreDisplay                 = "core/display"
 	KeyCoreUseHooks                = "core/useHooks"
+	KeyCoreFloatingBall            = "core/floatingBall"
+	KeyFileTransferReceiveMode     = "fileTransfer/receiveMode"
+	KeyFileTransferReceiveDir      = "fileTransfer/receiveDir"
 	KeyClientRemoteHost            = "client/remoteHost"
 	KeyClientDynamicRetry          = "client/dynamicConnectionInterval"
 	KeyClientLanguageSync          = "client/languageSync"
@@ -226,6 +229,10 @@ func Default(key string) string {
 		return "24800"
 	case KeyCoreQuic:
 		return "true"
+	case KeyCoreFloatingBall:
+		return "true"
+	case KeyFileTransferReceiveMode:
+		return "inbox"
 	case KeyCoreUseHooks:
 		return "true"
 	case KeySecurityTLS, KeySecurityCheckPeers:

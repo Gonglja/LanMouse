@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/Gonglja/LanMouse/internal/hotkey"
 	dc "github.com/Gonglja/LanMouse/serverconfig"
+	"github.com/egoist/mygo/ui"
 )
 
 // hotkeyRow is one rule as shown in the GUI hotkey list.

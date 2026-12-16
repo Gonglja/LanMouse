@@ -4,9 +4,9 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/Gonglja/LanMouse/internal/version"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/Gonglja/LanMouse/internal/version"
 )
 
 func titleWord(s string) string {
@@ -59,6 +59,7 @@ func Run(autoStart bool) error {
 		}
 		a.setupTray()
 		a.registerShortcuts()
+		a.startFloatingBall()
 		go a.pollLoop()
 		go a.updateLoop()
 		if autoStart {

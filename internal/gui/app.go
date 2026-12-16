@@ -3,10 +3,12 @@ package gui
 
 import (
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"image"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,7 +19,7 @@ import (
 	"github.com/Gonglja/LanMouse/app"
 	"github.com/Gonglja/LanMouse/internal/autostart"
 	"github.com/Gonglja/LanMouse/internal/config"
-	"github.com/Gonglja/LanMouse/internal/fileclip"
+	"github.com/Gonglja/LanMouse/internal/filetransfer"
 	"github.com/Gonglja/LanMouse/internal/layout"
 	"github.com/Gonglja/LanMouse/internal/logging"
 	"github.com/Gonglja/LanMouse/internal/protocol"
@@ -41,19 +43,22 @@ type gridCell struct {
 }
 
 type snapshot struct {
-	running     bool
-	coreActive  bool
-	status      string
-	detail      string
-	localIPs    string
-	hostname    string
-	connectAddr string
-	listenAddr  string
-	listenMode  string
-	clients     string
-	active      string
-	logs        string
-	transfers   []fileclip.Progress
+	running      bool
+	coreActive   bool
+	status       string
+	detail       string
+	localIPs     string
+	hostname     string
+	connectAddr  string
+	listenAddr   string
+	listenMode   string
+	clients      string
+	connected    []string
+	serverOnline bool
+	active       string
+	logs         string
+	transfers    []filetransfer.Progress
+	received     []filetransfer.ReceivedFile
 }
 
 // App is the MyGo application state and the in-process Lan Mouse core controller.
@@ -64,12 +69,17 @@ type App struct {
 	log          *logging.Logger
 	logPath      string
 
-	mu        sync.Mutex
-	core      *app.Core
-	runMode   string
-	win       *mygo.Window
-	tray      *mygo.Tray
-	quitting  bool
+	mu       sync.Mutex
+	core     *app.Core
+	runMode  string
+	win      *mygo.Window
+	tray     *mygo.Tray
+	quitting bool
+	// Desktop floating device list window state (guarded by ballMu).
+	ballMu    sync.Mutex
+	ballWin   *mygo.Window
+	ballMsg   *ui.Signal[string]
+	ballState floatingBallState
 	awake     func()
 	keepAwake func()
 	done      chan struct{}
@@ -83,7 +93,6 @@ type App struct {
 	lang               *ui.Signal[string]
 	langRev            *ui.Signal[int]
 	page               *ui.Signal[string]
-	advancedOpen       *ui.Signal[bool]
 	overviewMoreOpen   *ui.Signal[bool]
 	role               *ui.Signal[string]
 	mode               *ui.Signal[string]
@@ -110,6 +119,10 @@ type App struct {
 	quicEnabled        *ui.Signal[bool]
 	checkPeers         *ui.Signal[bool]
 	clipboardOn        *ui.Signal[bool]
+	floatingBall       *ui.Signal[bool]
+	serverOnline       *ui.Signal[bool]
+	receiveMode        *ui.Signal[string]
+	receiveDir         *ui.Signal[string]
 	relativeMoves      *ui.Signal[bool]
 	enableDelay        *ui.Signal[bool]
 	enableDoubleTap    *ui.Signal[bool]
@@ -145,7 +158,9 @@ type App struct {
 	listenAddrText    *ui.Signal[string]
 	listenModeText    *ui.Signal[string]
 	logText           *ui.Signal[string]
-	transfers         *ui.Signal[[]fileclip.Progress]
+	transfers         *ui.Signal[[]filetransfer.Progress]
+	receivedFiles     *ui.Signal[[]filetransfer.ReceivedFile]
+	connectedClients  *ui.Signal[[]string]
 	notice            *ui.Signal[string]
 	fingerprint       *ui.Signal[string]
 	certArt           *ui.Signal[string]
@@ -236,7 +251,6 @@ func New(settingsFile string) (*App, error) {
 
 func (a *App) initSignals() {
 	a.page = ui.NewSignal("overview")
-	a.advancedOpen = ui.NewSignal(false)
 	a.overviewMoreOpen = ui.NewSignal(false)
 	a.role = ui.NewSignal("server")
 	a.lang = ui.NewSignal(normalizeLang(mygo.App.Locale()))
@@ -265,6 +279,11 @@ func (a *App) initSignals() {
 	a.quicEnabled = ui.NewSignal(true)
 	a.checkPeers = ui.NewSignal(true)
 	a.clipboardOn = ui.NewSignal(true)
+	a.floatingBall = ui.NewSignal(true)
+	a.serverOnline = ui.NewSignal(false)
+	a.receiveMode = ui.NewSignal(filetransfer.ReceiveModeInbox)
+	a.receiveDir = ui.NewSignal("")
+	a.ballMsg = ui.NewSignal("")
 	a.relativeMoves = ui.NewSignal(false)
 	a.enableDelay = ui.NewSignal(false)
 	a.enableDoubleTap = ui.NewSignal(false)
@@ -298,7 +317,9 @@ func (a *App) initSignals() {
 	a.listenAddrText = ui.NewSignal("")
 	a.listenModeText = ui.NewSignal("")
 	a.logText = ui.NewSignal("")
-	a.transfers = ui.NewSignalFunc([]fileclip.Progress(nil), nil)
+	a.transfers = ui.NewSignalFunc([]filetransfer.Progress(nil), nil)
+	a.receivedFiles = ui.NewSignalFunc([]filetransfer.ReceivedFile(nil), nil)
+	a.connectedClients = ui.NewSignalFunc([]string(nil), nil)
 	a.notice = ui.NewSignal("")
 	a.fingerprint = ui.NewSignal("")
 	a.certArt = ui.NewSignal("")
@@ -408,6 +429,9 @@ func (a *App) loadSignals() {
 	a.quicEnabled.Set(v.BoolDefaulted(config.KeyCoreQuic))
 	a.checkPeers.Set(v.BoolDefaulted(config.KeySecurityCheckPeers))
 	a.clipboardOn.Set(v.BoolDefaulted(config.KeyServerEnableClipboard))
+	a.floatingBall.Set(v.BoolDefaulted(config.KeyCoreFloatingBall))
+	a.receiveMode.Set(filetransfer.NormalizeReceiveMode(v.Get(config.KeyFileTransferReceiveMode)))
+	a.receiveDir.Set(v.Get(config.KeyFileTransferReceiveDir))
 	a.relativeMoves.Set(v.BoolDefaulted(config.KeyServerRelativeMouse))
 	a.enableDelay.Set(v.BoolDefaulted(config.KeyServerEnableSwitchDelay))
 	a.enableDoubleTap.Set(v.BoolDefaulted(config.KeyServerEnableSwitchDoubleTap))
@@ -587,6 +611,9 @@ func (a *App) applySettingsFromSignals() error {
 	v.Set(config.KeyCoreQuic, boolString(a.quicEnabled.Peek()))
 	v.Set(config.KeySecurityCheckPeers, boolString(a.checkPeers.Peek()))
 	v.Set(config.KeyServerEnableClipboard, boolString(a.clipboardOn.Peek()))
+	v.Set(config.KeyCoreFloatingBall, boolString(a.floatingBall.Peek()))
+	v.Set(config.KeyFileTransferReceiveMode, filetransfer.NormalizeReceiveMode(a.receiveMode.Peek()))
+	v.Set(config.KeyFileTransferReceiveDir, strings.TrimSpace(a.receiveDir.Peek()))
 	v.Set(config.KeyServerRelativeMouse, boolString(a.relativeMoves.Peek()))
 	v.Set(config.KeyServerEnableSwitchDelay, boolString(a.enableDelay.Peek()))
 	v.Set(config.KeyServerEnableSwitchDoubleTap, boolString(a.enableDoubleTap.Peek()))
@@ -607,6 +634,7 @@ func (a *App) applySettingsFromSignals() error {
 	}
 	a.log.SetLevel(v.GetDefaulted(config.KeyLogLevel))
 	a.log.Info("settings saved", "file", a.manager.SettingsPath())
+	a.syncFloatingBall()
 	a.wakeUpdateLoop()
 	return nil
 }
@@ -1244,6 +1272,7 @@ func (a *App) Shutdown() {
 		if tray != nil {
 			tray.Destroy()
 		}
+		a.closeFloatingBall()
 		mygo.GlobalShortcut.UnregisterAll()
 		_ = a.log.Close()
 	})
@@ -1291,7 +1320,7 @@ func (a *App) computeSnapshot() snapshot {
 			st = app.Status{}
 		}
 	}
-	s := snapshot{running: st.Running, coreActive: coreActive, logs: a.logBuf.String(), transfers: st.FileTransfers}
+	s := snapshot{running: st.Running, coreActive: coreActive, logs: a.logBuf.String(), connected: st.Clients, transfers: st.FileTransfers, received: st.ReceivedFiles}
 	remote := strings.TrimSpace(a.manager.Values.GetDefaulted(config.KeyClientRemoteHost))
 	port := a.manager.Values.GetDefaulted(config.KeyCorePort)
 	portInt := a.manager.Values.IntDefaulted(config.KeyCorePort)
@@ -1336,6 +1365,7 @@ func (a *App) computeSnapshot() snapshot {
 	} else {
 		s.clients = tr("Client mode — input is forwarded from the server.")
 		s.active = "—"
+		s.serverOnline = st.Connected
 		if st.Connected {
 			s.status = tr("Client connected")
 			s.detail = fmt.Sprintf(tr("Connected to %s:%s · protocol v1.%d"), remote, port, st.ProtocolMinor)
@@ -1345,6 +1375,43 @@ func (a *App) computeSnapshot() snapshot {
 		}
 	}
 	return s
+}
+
+func (a *App) sendFiles(files []string) error {
+	if len(files) == 0 {
+		return nil
+	}
+	a.mu.Lock()
+	core := a.core
+	role := a.runMode
+	a.mu.Unlock()
+	if core == nil {
+		return errors.New("core is not running")
+	}
+	if role == "client" {
+		if core.Client == nil {
+			return errors.New("client core is not running")
+		}
+		return core.Client.SendFiles(files)
+	}
+	if core.Server == nil {
+		return errors.New("server core is not running")
+	}
+	return core.Server.SendFiles("", files)
+}
+
+func (a *App) sendFilesTo(files []string, computer string) error {
+	if len(files) == 0 {
+		return nil
+	}
+	a.mu.Lock()
+	core := a.core
+	role := a.runMode
+	a.mu.Unlock()
+	if core == nil || core.Server == nil || role != "server" {
+		return errors.New("start the server to send files to a computer")
+	}
+	return core.Server.SendFiles(computer, files)
 }
 
 func (a *App) cancelTransfer(id uint32) {
@@ -1361,6 +1428,58 @@ func (a *App) cancelTransfer(id uint32) {
 	if core.Client != nil {
 		core.Client.CancelFileTransfer(id)
 	}
+}
+
+func (a *App) acceptReceivedFile(id uint32) {
+	a.mu.Lock()
+	core := a.core
+	a.mu.Unlock()
+	if core == nil {
+		return
+	}
+	if core.Server != nil {
+		core.Server.AcceptReceivedFile(id)
+	} else if core.Client != nil {
+		core.Client.AcceptReceivedFile(id)
+	}
+	a.refreshSnapshot()
+	a.pushSnapshot()
+}
+
+func (a *App) rejectReceivedFile(id uint32) {
+	a.mu.Lock()
+	core := a.core
+	a.mu.Unlock()
+	if core == nil {
+		return
+	}
+	var err error
+	if core.Server != nil {
+		err = core.Server.RejectReceivedFile(id)
+	} else if core.Client != nil {
+		err = core.Client.RejectReceivedFile(id)
+	}
+	if err != nil {
+		a.log.Warn("could not remove rejected files", "error", err)
+	}
+	a.refreshSnapshot()
+	a.pushSnapshot()
+}
+
+// chooseReceiveDir opens a folder picker for the forced receive directory.
+func (a *App) chooseReceiveDir() {
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Parent:      a.currentWindow(),
+			Title:       tr("Choose receive folder"),
+			Directory:   true,
+			DefaultPath: strings.TrimSpace(a.receiveDir.Peek()),
+		})
+		if err != nil || len(paths) == 0 {
+			return
+		}
+		a.runOnUI(func() { a.receiveDir.Set(paths[0]) })
+	}()
 }
 
 func (a *App) refreshSnapshot() {
@@ -1390,6 +1509,14 @@ func (a *App) applySnapshot(s snapshot) {
 	a.listenModeText.Set(s.listenMode)
 	a.logText.Set(s.logs)
 	a.transfers.Set(s.transfers)
+	a.receivedFiles.Set(s.received)
+	prevClients := a.connectedClients.Peek()
+	prevOnline := a.serverOnline.Peek()
+	a.connectedClients.Set(s.connected)
+	a.serverOnline.Set(s.serverOnline)
+	if !slices.Equal(prevClients, s.connected) || prevOnline != s.serverOnline {
+		a.relayoutBallWindow()
+	}
 }
 
 func (a *App) pushSnapshot() {

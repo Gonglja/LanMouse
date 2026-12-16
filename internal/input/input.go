@@ -72,22 +72,14 @@ const (
 	EventClipboard
 )
 
-// Clipboard formats exposed for convenience.
+// Clipboard formats exposed for convenience. The clipboard carries only
+// in-memory data (text, HTML and bitmap); files use direct drag-and-drop
+// file transfer instead of the system clipboard.
 const (
 	FormatText   = 0
 	FormatHTML   = 1
 	FormatBitmap = 2
-	// FormatFiles is a local event identifier for file-list clipboard changes.
-	// It is not transmitted as a protocol clipboard format.
-	FormatFiles uint32 = 3
 )
-
-// FileClipboard is optionally implemented by backends that can read and write
-// file lists on the system clipboard.
-type FileClipboard interface {
-	ClipboardFiles() ([]string, error)
-	SetClipboardFiles(paths []string) error
-}
 
 // ErrUnsupported is returned when a platform feature is unavailable.
 var ErrUnsupported = errors.New("input feature not supported on this platform")

@@ -197,59 +197,7 @@ func (b *DarwinBackend) SetClipboard(format uint32, data []byte) error {
 	return cmd.Run()
 }
 
-const darwinReadFilesScript = `set out to ""
-try
-  set fs to (the clipboard as alias list)
-  repeat with f in fs
-    set out to out & (POSIX path of f) & linefeed
-  end repeat
-on error
-  try
-    set f to (the clipboard as alias)
-    set out to (POSIX path of f) & linefeed
-  end try
-end try
-return out`
-
-const darwinWriteFilesScript = `on run argv
-  set out to {}
-  repeat with p in argv
-    set end of out to (POSIX file (p as text)) as alias
-  end repeat
-  set the clipboard to out
-end run`
-
-func parseDarwinFileList(out []byte) []string {
-	var paths []string
-	for _, line := range strings.Split(string(out), "\n") {
-		line = strings.TrimSpace(line)
-		if line != "" {
-			paths = append(paths, line)
-		}
-	}
-	return paths
-}
-
-func (b *DarwinBackend) ClipboardFiles() ([]string, error) {
-	out, err := exec.Command("osascript", "-e", darwinReadFilesScript).Output()
-	if err != nil {
-		return nil, nil
-	}
-	return parseDarwinFileList(out), nil
-}
-
-func (b *DarwinBackend) SetClipboardFiles(paths []string) error {
-	if len(paths) == 0 {
-		return nil
-	}
-	args := append([]string{"-e", darwinWriteFilesScript}, paths...)
-	return exec.Command("osascript", args...).Run()
-}
-
 func (b *DarwinBackend) clipboardSnapshot() (string, uint32) {
-	if files, err := b.ClipboardFiles(); err == nil && len(files) > 0 {
-		return "files\x00" + strings.Join(files, "\n"), FormatFiles
-	}
 	out, err := exec.Command("pbpaste").Output()
 	if err != nil {
 		return "", FormatText

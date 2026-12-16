@@ -75,7 +75,7 @@ func TestUpdateConfigHotSwapNeighbor(t *testing.T) {
 	_ = next.AddComputer("laptop")
 	_ = next.AddLink(serverconfig.Link{
 		Computer: "host", Side: serverconfig.Right,
-		Src: serverconfig.Interval{Start: 0, End: 1},
+		Src:    serverconfig.Interval{Start: 0, End: 1},
 		Target: "laptop", Dst: serverconfig.Interval{Start: 0.25, End: 1},
 	})
 	s.UpdateConfig(next)

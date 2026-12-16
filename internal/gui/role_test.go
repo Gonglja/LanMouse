@@ -76,15 +76,11 @@ func TestRoleTabSeparation(t *testing.T) {
 	if !strings.Contains(cs, "Client & network") || strings.Contains(cs, "Server & network") {
 		t.Fatalf("client settings content wrong: %s", cs)
 	}
-	if strings.Contains(cs, "Horizontal scroll scale") {
-		t.Fatalf("client advanced settings should start collapsed: %s", cs)
-	}
-	if err := tt.Click("Advanced settings"); err != nil {
-		t.Fatalf("expand client advanced settings: %v", err)
-	}
-	cs = joined(tt)
 	if !strings.Contains(cs, "Horizontal scroll scale") || strings.Contains(cs, "Protocol") {
-		t.Fatalf("client advanced settings content wrong: %s", cs)
+		t.Fatalf("client settings content wrong: %s", cs)
+	}
+	if strings.Contains(cs, "Advanced settings") {
+		t.Fatalf("client settings should show all settings directly: %s", cs)
 	}
 	if err := tt.Click("Server"); err != nil {
 		t.Fatalf("click server tab: %v", err)
@@ -100,9 +96,11 @@ func TestRoleTabSeparation(t *testing.T) {
 	if !strings.Contains(ss, "Server & network") || strings.Contains(ss, "Client & network") {
 		t.Fatalf("server settings content wrong: %s", ss)
 	}
-	ss = joined(tt)
 	if !strings.Contains(ss, "Protocol") || strings.Contains(ss, "Horizontal scroll scale") {
-		t.Fatalf("server advanced settings content wrong: %s", ss)
+		t.Fatalf("server settings content wrong: %s", ss)
+	}
+	if strings.Contains(ss, "Advanced settings") {
+		t.Fatalf("server settings should show all settings directly: %s", ss)
 	}
 }
 

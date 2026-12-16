@@ -15,7 +15,7 @@
 | Clipboard option size in KB | Implemented |
 | In-memory clipboard limit (default 100 MB, enforced) | Implemented |
 | Windows large Unicode clipboard text | Implemented |
-| Clipboard file transfer extension (`FCLP`/`FLMT`/`CFTR`/`DFTR`, streaming) | Implemented |
+| Direct file transfer extension (`FCLP`/`FLMT`/`CFTR`/`DFTR`, drag-and-drop, streaming) | Implemented |
 | Query/info (QINF/DINF/CIAK) | Implemented |
 | Screen enter/leave (CINN/COUT) | Implemented |
 | Options (DSOP/CROP) and packed option IDs | Implemented |
@@ -53,9 +53,10 @@ and `clearSettings`.
 
 This project implements the interoperable networking, layout, settings, IPC,
 TLS and GUI surfaces in Go. It does not implement OS-specific
-accessibility/portal integrations, drag-and-drop file transfer (file clipboard
-paste is implemented as a lan-mouse extension), or platform key-layout
-providers. Native input injection and capture is complete for Windows; the
+accessibility/portal integrations or platform key-layout providers.
+Drag-and-drop file transfer is implemented as a lan-mouse extension between
+desktop peers and is independent of the system clipboard (which only carries
+text, HTML and bitmap data). Native input injection and capture is complete for Windows; the
 optional `LanMouseInput` service (installed with
 `lan-mouse-core service install`) runs a LocalSystem helper in the active
 console session so injection follows the input desktop onto the Winlogon secure

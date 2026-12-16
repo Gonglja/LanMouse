@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
 	dc "github.com/Gonglja/LanMouse/serverconfig"
+	"github.com/egoist/mygo/ui"
 )
 
 func TestComboFromShortcut(t *testing.T) {

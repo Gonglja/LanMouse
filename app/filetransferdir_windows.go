@@ -87,22 +87,22 @@ func runningAsOtherConsoleUser() bool {
 	return domain != "" && dom != "" && !strings.EqualFold(dom, domain)
 }
 
-func publicClipboardFilesDir() string {
+func publicFileTransferDir() string {
 	base := strings.TrimSpace(os.Getenv("PUBLIC"))
 	if base == "" {
 		base = `C:\Users\Public`
 	}
-	return filepath.Join(base, "LanMouse", "clipboard-files")
+	return filepath.Join(base, "LanMouse", "received-files")
 }
 
-// clipboardFilesDir returns the directory used to store received clipboard
+// fileTransferDir returns the directory used to store received transfer
 // files. Normally it lives under the active settings directory. When the
 // process runs as a different Windows account than the console session user,
 // files under that account's AppData are unreadable by the desktop user's
 // Explorer, so the shared Public directory is used instead.
-func clipboardFilesDir(settingsDir string) (string, bool) {
+func fileTransferDir(settingsDir string) (string, bool) {
 	if runningAsOtherConsoleUser() {
-		return publicClipboardFilesDir(), true
+		return publicFileTransferDir(), true
 	}
-	return filepath.Join(settingsDir, "clipboard-files"), false
+	return filepath.Join(settingsDir, "received-files"), false
 }

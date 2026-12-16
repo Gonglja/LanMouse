@@ -6,11 +6,12 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/Gonglja/LanMouse/internal/fileclip"
+	"github.com/Gonglja/LanMouse/internal/filetransfer"
 	"github.com/Gonglja/LanMouse/internal/hotkey"
 	"github.com/Gonglja/LanMouse/internal/version"
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -36,6 +37,11 @@ var (
 	monoStyle        = s.Of(s.Font("monospace"), s.FontSize(12))
 	transferBarStyle = s.Of(s.Width(s.Fill), s.Padding(10, 16), s.Gap(8), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 	transferRowStyle = s.Of(s.Width(s.Fill), s.Direction(s.Vertical), s.Gap(4))
+
+	settingListStyle    = s.Of(s.Width(s.Fill), s.Gap(0))
+	settingRowStyle     = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(16), s.Align(s.Center), s.PaddingY(7))
+	settingControlStyle = s.Of(s.Width(200), s.NoShrink(true), s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.End), s.Gap(8))
+	settingWideControl  = s.Of(settingControlStyle, s.Width(260))
 
 	// The role switch is a segmented control: a recessed track holding two
 	// equal segments that share its width, so neither can spill past the
@@ -110,12 +116,25 @@ func optionName(v string) string {
 	return v
 }
 
+func receiveModeName(v string) string {
+	switch filetransfer.NormalizeReceiveMode(v) {
+	case filetransfer.ReceiveModeConfirm:
+		return tr("Ask before keeping received files")
+	case filetransfer.ReceiveModeForce:
+		return tr("Force receive into a folder")
+	default:
+		return tr("Receive into inbox automatically")
+	}
+}
+
 func (a *App) pageTitle(p string) string {
 	switch p {
 	case "overview":
 		return tr("Overview")
 	case "computers":
 		return tr("Computers")
+	case "files":
+		return tr("File transfer")
 	case "hotkeys":
 		return tr("Hotkeys")
 	case "settings":
@@ -167,6 +186,7 @@ func (a *App) workspace(role string) {
 		a.sidebar(role)
 		ui.Column().Style(mainStyle).Children(func() {
 			a.topBar()
+			a.transferBar()
 			ui.ScrollView().Style(scrollStyle).Children(func() {
 				ui.Column().Style(contentStyle).Children(func() {
 					ui.Show(func() bool { return a.page.Get() == "overview" }, a.overviewView)
@@ -174,6 +194,7 @@ func (a *App) workspace(role string) {
 						ui.Show(func() bool { return a.page.Get() == "computers" }, a.computersView)
 						ui.Show(func() bool { return a.page.Get() == "hotkeys" }, a.hotkeysView)
 					}
+					ui.Show(func() bool { return a.page.Get() == "files" }, a.fileTransferView)
 					ui.Show(func() bool { return a.page.Get() == "settings" }, a.settingsView)
 					ui.Show(func() bool { return a.page.Get() == "security" }, a.securityView)
 					ui.Show(func() bool { return a.page.Get() == "logs" }, a.logsView)
@@ -191,6 +212,7 @@ func (a *App) sidebar(role string) {
 				ui.SidebarSection(tr("Core"), nil, func() {
 					ui.SidebarItem("overview", nil, tr("Overview"))
 					ui.SidebarItem("computers", nil, tr("Computers"))
+					ui.SidebarItem("files", nil, tr("File transfer"))
 					ui.SidebarItem("hotkeys", nil, tr("Hotkeys"))
 				})
 				ui.SidebarSection(tr("Configuration"), nil, func() {
@@ -201,6 +223,7 @@ func (a *App) sidebar(role string) {
 			} else {
 				ui.SidebarSection(tr("Core"), nil, func() {
 					ui.SidebarItem("overview", nil, tr("Overview"))
+					ui.SidebarItem("files", nil, tr("File transfer"))
 				})
 				ui.SidebarSection(tr("Configuration"), nil, func() {
 					ui.SidebarItem("settings", nil, tr("Client settings"))
@@ -263,29 +286,122 @@ func card(title string, body func()) {
 	})
 }
 
+// fileDropRow renders a drag-and-drop send target. Files or folders dragged
+// from the OS file manager are handed to send.
+func (a *App) fileDropRow(name, hint string, send func([]string) error) ui.Element {
+	dropOver := ui.NewSignal(false)
+	result := ui.NewSignal("")
+	return ui.Row().Style(s.Dynamic(func() s.Attr {
+		if dropOver.Get() {
+			return s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(12), s.Align(s.Center), s.Padding(12, 14), s.Radius(10), s.BorderWidth(2), s.BorderColor(s.Palette.Accent), s.Background(s.Palette.SurfaceHover))
+		}
+		return s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(12), s.Align(s.Center), s.Padding(12, 14), s.Radius(10), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Background(s.Palette.Background))
+	})).OnFileDragOver(func(over bool) { dropOver.Set(over) }).OnFileDrop(func(files []string) {
+		result.Set("")
+		if err := send(files); err != nil {
+			a.log.Warn("file drop rejected", "error", err)
+			result.Set(err.Error())
+			return
+		}
+		a.notice.Set("")
+		result.Set(fmt.Sprintf(tr("Sent %d item(s) to %s"), len(files), name))
+	}).Children(func() {
+		ui.Text("⇩").Style(s.Of(s.FontSize(18), s.TextColor(s.Palette.Accent)))
+		ui.Column().Style(s.Of(s.Grow(1), s.Gap(2))).Children(func() {
+			ui.Text(name).Style(s.Of(s.FontWeight(s.Medium)))
+			ui.Text(func() string {
+				if msg := result.Get(); msg != "" {
+					return msg
+				}
+				return hint
+			}).Style(smallStyle)
+		})
+		ui.Text(tr("Drop files here")).Style(smallStyle)
+	})
+}
+
+func (a *App) fileTransferView() {
+	card(tr("Send files"), func() {
+		ui.Text(tr("Drag files or folders from your computer and drop them onto a target below.")).Style(mutedStyle)
+		if a.isClient() {
+			a.fileDropRow(tr("Server"), tr("Drop files here to send them to the server."), func(files []string) error { return a.sendFiles(files) })
+			return
+		}
+		ui.Show(func() bool { return len(a.connectedClients.Get()) == 0 }, func() {
+			ui.Text(tr("No computers connected. Start the server and connect a client to send files.")).Style(mutedStyle)
+		}, func() {
+			ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(8))).Children(func() {
+				ui.For(a.connectedClients, func(name string) string { return name }, func(name string) {
+					n := name
+					a.fileDropRow(n, fmt.Sprintf(tr("Drop files here to send to %s."), n), func(files []string) error { return a.sendFilesTo(files, n) })
+				})
+			})
+		})
+	})
+	card(tr("Received files"), func() {
+		ui.Text(tr("Files received from other computers stay in this inbox for this session. Drag an item out to save a copy.")).Style(mutedStyle)
+		ui.Show(func() bool { return len(a.receivedFiles.Get()) == 0 }, func() {
+			ui.Text(tr("No files received yet.")).Style(mutedStyle)
+		}, func() {
+			ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(8))).Children(func() {
+				ui.For(a.receivedFiles, func(rf filetransfer.ReceivedFile) string {
+					return fmt.Sprintf("%d", rf.ID)
+				}, func(rf filetransfer.ReceivedFile) {
+					if rf.Pending {
+						id := rf.ID
+						ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(10), s.Align(s.Center), s.Padding(10, 12), s.Radius(8), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border))).Children(func() {
+							ui.Text("?").Style(s.Of(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(s.Palette.Accent)))
+							ui.Column().Style(s.Of(s.Grow(1), s.Gap(2))).Children(func() {
+								ui.Text(fmt.Sprintf(tr("From %s"), rf.Peer)).Style(s.Of(s.FontWeight(s.Medium)))
+								ui.Text(receivedFileNames(rf.Files)).Style(smallStyle).Style(s.SingleLine(true))
+								ui.Text(tr("Pending confirmation")).Style(smallStyle)
+							})
+							primaryAction(tr("Accept"), nil, func() { a.acceptReceivedFile(id) })
+							secondaryAction(tr("Reject"), nil, func() { a.rejectReceivedFile(id) })
+						})
+						return
+					}
+					data, err := transfer.FileData(rf.Files...)
+					if err != nil {
+						return
+					}
+					ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(10), s.Align(s.Center), s.Padding(10, 12), s.Radius(8), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Cursor(s.CursorGrab))).DragData(data).Children(func() {
+						ui.Text("⇧").Style(s.Of(s.FontSize(16), s.TextColor(s.Palette.Accent)))
+						ui.Column().Style(s.Of(s.Grow(1), s.Gap(2))).Children(func() {
+							ui.Text(fmt.Sprintf(tr("From %s"), rf.Peer)).Style(s.Of(s.FontWeight(s.Medium)))
+							ui.Text(receivedFileNames(rf.Files)).Style(smallStyle).Style(s.SingleLine(true))
+						})
+						ui.Text(tr("Drag to save")).Style(smallStyle)
+					})
+				})
+			})
+		})
+	})
+}
+
 func (a *App) transferBar() {
 	ui.Show(func() bool { return len(a.transfers.Get()) > 0 }, func() {
 		ui.Column().Style(transferBarStyle).Children(func() {
 			ui.Text(tr("File transfers")).Style(sectionStyle)
-			ui.For(a.transfers, func(p fileclip.Progress) string {
+			ui.For(a.transfers, func(p filetransfer.Progress) string {
 				return fmt.Sprintf("%s:%d", p.Direction, p.ID)
-			}, func(p fileclip.Progress) {
+			}, func(p filetransfer.Progress) {
 				a.transferRow(p)
 			})
 		})
 	})
 }
 
-func (a *App) transferRow(p fileclip.Progress) {
+func (a *App) transferRow(p filetransfer.Progress) {
 	ui.Column().Style(transferRowStyle).Children(func() {
 		ui.Row().Style(s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8))).Children(func() {
 			ui.Text(transferDirectionLabel(p)).Style(s.Of(s.FontSize(12), s.FontWeight(s.Medium)))
 			ui.Text(transferDetailLabel(p)).Style(smallStyle)
 			ui.Spacer()
-			if p.Current != "" && p.State == fileclip.TransferActive {
+			if p.Current != "" && p.State == filetransfer.TransferActive {
 				ui.Text(p.Current).Style(smallStyle).Style(s.SingleLine(true))
 			}
-			if p.State == fileclip.TransferActive {
+			if p.State == filetransfer.TransferActive {
 				secondaryAction(tr("Cancel"), nil, func() { a.cancelTransfer(p.ID) })
 			}
 		})
@@ -671,22 +787,49 @@ func hotkeyActionKindList() []string {
 	}
 }
 
-func (a *App) advancedSection(title string, body func()) {
-	ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(8))).Children(func() {
-		ui.Text(title).Style(sectionStyle)
-		body()
+// settingRow is one setting line — label on the left, control on the right —
+// so fields, selects and switches line up instead of drifting across the
+// page.
+func (a *App) settingRow(label, desc string, controlStyle s.Attr, control func()) {
+	ui.Row().Style(settingRowStyle).Children(func() {
+		ui.Column().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Gap(2))).Children(func() {
+			ui.Text(label)
+			if desc != "" {
+				ui.Text(desc).Style(mutedStyle)
+			}
+		})
+		ui.Row().Style(controlStyle).Children(control)
+	})
+}
+
+func (a *App) settingToggleRow(label, desc string, sig *ui.Signal[bool]) {
+	a.settingToggleRowChange(label, desc, sig, nil)
+}
+
+func (a *App) settingToggleRowChange(label, desc string, sig *ui.Signal[bool], onChange func()) {
+	a.settingRow(label, desc, settingControlStyle, func() {
+		sw := ui.Switch(sig, "").Label(label)
+		if onChange != nil {
+			sw.OnChange(onChange)
+		}
+	})
+}
+
+func (a *App) settingInputRow(label, desc, placeholder string, sig *ui.Signal[string], width float32) {
+	a.settingRow(label, desc, settingControlStyle, func() {
+		ui.TextInput(sig).Placeholder(placeholder).Label(label).Style(s.Width(width))
 	})
 }
 
 func (a *App) settingsView() {
 	card(tr("General"), func() {
-		ui.Form(func() {
-			ui.Field(tr("Interface language"), func() {
-				ui.SelectNamed(a.lang, []string{"zh-Hans", "en"}, languageName).Label(tr("Interface language"))
+		ui.Column().Style(settingListStyle).Children(func() {
+			a.settingRow(tr("Interface language"), "", settingControlStyle, func() {
+				ui.SelectNamed(a.lang, []string{"zh-Hans", "en"}, languageName).Label(tr("Interface language")).Style(s.Width(s.Fill))
 			})
+			ui.Divider()
+			a.settingToggleRowChange(tr("Launch at login"), tr("Start automatically when you sign in, using the last role."), a.autoStart, a.onAutoStartToggled)
 		})
-		ui.Divider()
-		a.toggleRowChange(tr("Launch at login"), tr("Start automatically when you sign in, using the last role."), a.autoStart, a.onAutoStartToggled)
 	})
 	if runtime.GOOS == "windows" {
 		card(tr("Windows lock screen input"), func() {
@@ -708,108 +851,121 @@ func (a *App) settingsView() {
 	}
 	if a.isServer() {
 		card(tr("Server & network"), func() {
-			ui.Form(func() {
-				ui.Field(tr("Computer name"), func() { ui.TextInput(a.computerName).Placeholder("my-computer").Label(tr("Computer name")) })
-				ui.Field(tr("Listen interface"), func() {
-					ui.TextInput(a.interfaceAddr).Placeholder(tr("0.0.0.0 (all interfaces)")).Label(tr("Listen interface"))
+			ui.Column().Style(settingListStyle).Children(func() {
+				a.settingInputRow(tr("Computer name"), "", "my-computer", a.computerName, 200)
+				ui.Divider()
+				a.settingInputRow(tr("Listen interface"), "", tr("0.0.0.0 (all interfaces)"), a.interfaceAddr, 200)
+				ui.Divider()
+				a.settingInputRow(tr("Port"), "", "24800", a.port, 140)
+				ui.Divider()
+				a.settingRow(tr("Log level"), "", settingControlStyle, func() {
+					ui.Select(a.logLevel, []string{"debug", "info", "warn", "error"}).Label(tr("Log level")).Style(s.Width(s.Fill))
 				})
-				ui.Field(tr("Port"), func() { ui.TextInput(a.port).Placeholder("24800").Label(tr("Port")).Style(s.Width(140)) })
-				ui.Field(tr("Log level"), func() { ui.Select(a.logLevel, []string{"debug", "info", "warn", "error"}).Label(tr("Log level")) })
-			})
-			ui.Divider()
-			a.toggleRow(tr("Share clipboard"), tr("Sync clipboard with clients."), a.clipboardOn)
-			a.toggleRow(tr("Prevent sleep while sharing"), tr("Keep the computer awake while running."), a.preventSleep)
-			ui.Divider()
-			ui.Collapsible(tr("Advanced settings"), a.advancedOpen, func() {
-				a.advancedSection(tr("Network"), func() {
-					ui.Form(func() {
-						ui.Field(tr("Keep-alive interval (ms)"), func() {
-							ui.TextInput(a.heartbeat).Placeholder("5000").Label(tr("Keep-alive interval ms")).Style(s.Width(160))
-						})
-					})
-					a.toggleRow(tr("Server keep-alive"), "", a.heartbeatOn)
-					a.toggleRow(tr("Enable QUIC transport"), "", a.quicEnabled)
-					a.toggleRow(tr("Win32 keep foreground"), "", a.win32Foreground)
+				ui.Divider()
+				a.settingToggleRow(tr("Share clipboard"), tr("Sync text, HTML and image clipboard data with clients."), a.clipboardOn)
+				ui.Divider()
+				a.settingToggleRow(tr("Prevent sleep while sharing"), tr("Keep the computer awake while running."), a.preventSleep)
+				ui.Divider()
+				a.settingInputRow(tr("Keep-alive interval (ms)"), "", "5000", a.heartbeat, 140)
+				ui.Divider()
+				a.settingToggleRow(tr("Server keep-alive"), "", a.heartbeatOn)
+				ui.Divider()
+				a.settingToggleRow(tr("Enable QUIC transport"), "", a.quicEnabled)
+				ui.Divider()
+				a.settingToggleRow(tr("Win32 keep foreground"), "", a.win32Foreground)
+				ui.Divider()
+				a.settingRow(tr("Protocol"), "", settingControlStyle, func() {
+					ui.SelectNamed(a.protocolName, []string{"barrier", "synergy"}, func(v string) string {
+						if v == "synergy" {
+							return "Synergy"
+						}
+						return "Barrier"
+					}).Label(tr("Protocol")).Style(s.Width(s.Fill))
 				})
-				a.advancedSection(tr("Options"), func() {
-					ui.Form(func() {
-						ui.Field(tr("Protocol"), func() {
-							ui.SelectNamed(a.protocolName, []string{"barrier", "synergy"}, func(v string) string {
-								if v == "synergy" {
-									return "Synergy"
-								}
-								return "Barrier"
-							}).Label(tr("Protocol"))
-						})
-						ui.Field(tr("Clipboard limit (MB)"), func() {
-							ui.TextInput(a.clipboardSize).Placeholder("100").Label(tr("Clipboard limit MB")).Style(s.Width(160))
-						})
-						ui.Field(tr("Switch delay (ms)"), func() {
-							ui.TextInput(a.switchDelay).Placeholder("250").Label(tr("Switch delay ms")).Style(s.Width(160))
-						})
-						ui.Field(tr("Double-tap delay (ms)"), func() {
-							ui.TextInput(a.doubleTap).Placeholder("250").Label(tr("Double-tap delay ms")).Style(s.Width(160))
-						})
-					})
-					a.toggleRow(tr("Relative mouse moves"), "", a.relativeMoves)
-					a.toggleRow(tr("Enable switch delay"), "", a.enableDelay)
-					a.toggleRow(tr("Enable double-tap switch"), "", a.enableDoubleTap)
-					a.toggleRow(tr("Default lock to computer"), "", a.defaultLock)
-					a.toggleRow(tr("Disable lock to computer"), "", a.disableLock)
+				ui.Divider()
+				a.settingInputRow(tr("Clipboard limit (MB)"), "", "100", a.clipboardSize, 140)
+				ui.Divider()
+				a.settingInputRow(tr("Switch delay (ms)"), "", "250", a.switchDelay, 140)
+				ui.Divider()
+				a.settingInputRow(tr("Double-tap delay (ms)"), "", "250", a.doubleTap, 140)
+				ui.Divider()
+				a.settingToggleRow(tr("Relative mouse moves"), "", a.relativeMoves)
+				ui.Divider()
+				a.settingToggleRow(tr("Enable switch delay"), "", a.enableDelay)
+				ui.Divider()
+				a.settingToggleRow(tr("Enable double-tap switch"), "", a.enableDoubleTap)
+				ui.Divider()
+				a.settingToggleRow(tr("Default lock to computer"), "", a.defaultLock)
+				ui.Divider()
+				a.settingToggleRow(tr("Disable lock to computer"), "", a.disableLock)
+				ui.Divider()
+				a.settingRow(tr("Enter command"), "", settingWideControl, func() {
+					ui.TextInput(a.enterCommand).Placeholder(tr("command run when cursor enters this computer")).Label(tr("Enter command")).Style(s.Width(s.Fill))
 				})
-				a.advancedSection(tr("Commands"), func() {
-					ui.Form(func() {
-						ui.Field(tr("Enter command"), func() {
-							ui.TextInput(a.enterCommand).Placeholder(tr("command run when cursor enters this computer")).Label(tr("Enter command"))
-						})
-						ui.Field(tr("Exit command"), func() {
-							ui.TextInput(a.exitCommand).Placeholder(tr("command run when cursor leaves this computer")).Label(tr("Exit command"))
-						})
-					})
-					a.toggleRow(tr("Run enter command"), "", a.enableEnter)
-					a.toggleRow(tr("Run exit command"), "", a.enableExit)
+				ui.Divider()
+				a.settingRow(tr("Exit command"), "", settingWideControl, func() {
+					ui.TextInput(a.exitCommand).Placeholder(tr("command run when cursor leaves this computer")).Label(tr("Exit command")).Style(s.Width(s.Fill))
 				})
+				ui.Divider()
+				a.settingToggleRow(tr("Run enter command"), "", a.enableEnter)
+				ui.Divider()
+				a.settingToggleRow(tr("Run exit command"), "", a.enableExit)
 			})
 		})
 	} else {
 		card(tr("Client & network"), func() {
-			ui.Form(func() {
-				ui.Field(tr("Computer name"), func() { ui.TextInput(a.computerName).Placeholder("my-computer").Label(tr("Computer name")) })
-				ui.Field(tr("Port"), func() { ui.TextInput(a.port).Placeholder("24800").Label(tr("Port")).Style(s.Width(140)) })
-				ui.Field(tr("Remote server"), func() { ui.TextInput(a.remoteHost).Placeholder("192.168.1.10").Label(tr("Remote server")) })
-			})
-			ui.Divider()
-			a.toggleRow(tr("Prevent sleep while sharing"), tr("Keep the computer awake while running."), a.preventSleep)
-			ui.Divider()
-			ui.Collapsible(tr("Advanced settings"), a.advancedOpen, func() {
-				a.advancedSection(tr("Network"), func() {
-					ui.Form(func() {
-						ui.Field(tr("Reconnect interval"), func() {
-							ui.TextInput(a.retryInterval).Placeholder("1000").Label(tr("Reconnect interval (ms)")).Style(s.Width(160))
-						})
-						ui.Field(tr("Log level"), func() { ui.Select(a.logLevel, []string{"debug", "info", "warn", "error"}).Label(tr("Log level")) })
-					})
-					a.toggleRow(tr("Enable QUIC transport"), "", a.quicEnabled)
+			ui.Column().Style(settingListStyle).Children(func() {
+				a.settingInputRow(tr("Computer name"), "", "my-computer", a.computerName, 200)
+				ui.Divider()
+				a.settingInputRow(tr("Port"), "", "24800", a.port, 140)
+				ui.Divider()
+				a.settingInputRow(tr("Remote server"), "", "192.168.1.10", a.remoteHost, 200)
+				ui.Divider()
+				a.settingToggleRow(tr("Prevent sleep while sharing"), tr("Keep the computer awake while running."), a.preventSleep)
+				ui.Divider()
+				a.settingInputRow(tr("Reconnect interval"), "", "1000", a.retryInterval, 140)
+				ui.Divider()
+				a.settingRow(tr("Log level"), "", settingControlStyle, func() {
+					ui.Select(a.logLevel, []string{"debug", "info", "warn", "error"}).Label(tr("Log level")).Style(s.Width(s.Fill))
 				})
-				a.advancedSection(tr("Options"), func() {
-					ui.Form(func() {
-						ui.Field(tr("Horizontal scroll scale"), func() {
-							ui.TextInput(a.xScale).Placeholder("1").Label(tr("Horizontal scroll scale")).Style(s.Width(160))
-						})
-						ui.Field(tr("Vertical scroll scale"), func() { ui.TextInput(a.yScale).Placeholder("1").Label(tr("Vertical scroll scale")).Style(s.Width(160)) })
-					})
-					a.toggleRow(tr("Language synchronization"), "", a.languageSync)
-					a.toggleRow(tr("Invert horizontal scroll"), "", a.invertX)
-					a.toggleRow(tr("Invert vertical scroll"), "", a.invertY)
-				})
+				ui.Divider()
+				a.settingToggleRow(tr("Enable QUIC transport"), "", a.quicEnabled)
+				ui.Divider()
+				a.settingInputRow(tr("Horizontal scroll scale"), "", "1", a.xScale, 140)
+				ui.Divider()
+				a.settingInputRow(tr("Vertical scroll scale"), "", "1", a.yScale, 140)
+				ui.Divider()
+				a.settingToggleRow(tr("Language synchronization"), "", a.languageSync)
+				ui.Divider()
+				a.settingToggleRow(tr("Invert horizontal scroll"), "", a.invertX)
+				ui.Divider()
+				a.settingToggleRow(tr("Invert vertical scroll"), "", a.invertY)
 			})
 		})
 	}
+	card(tr("File transfer"), func() {
+		ui.Column().Style(settingListStyle).Children(func() {
+			a.settingToggleRow(tr("Desktop device widget"), tr("Show connected devices on the desktop. Drag files onto a device to send them."), a.floatingBall)
+			ui.Divider()
+			a.settingRow(tr("Receive mode"), "", settingControlStyle, func() {
+				ui.SelectNamed(a.receiveMode, []string{filetransfer.ReceiveModeInbox, filetransfer.ReceiveModeConfirm, filetransfer.ReceiveModeForce}, receiveModeName).Label(tr("Receive mode")).Style(s.Width(s.Fill))
+			})
+			ui.Divider()
+			a.settingRow(tr("Receive folder"), tr("Folder for forced receives. Leave empty to use the inbox."), settingWideControl, func() {
+				ui.TextInput(a.receiveDir).Placeholder(tr("Leave empty to use the inbox")).Label(tr("Receive folder")).Style(s.Grow(1))
+				secondaryAction(tr("Choose folder"), nil, a.chooseReceiveDir)
+			})
+		})
+		ui.Text(tr("File transfer settings take effect after restarting the core.")).Style(smallStyle)
+	})
 	card(tr("Updates"), func() {
-		ui.Text(fmt.Sprintf("%s: v%s", tr("Current version"), version.Version)).Style(mutedStyle)
-		ui.Form(func() {
-			ui.Field(tr("Update mode"), func() {
-				ui.SelectNamed(a.updateMode, []string{updateModeAuto, updateModeManual, updateModeOff}, updateModeName).Label(tr("Update mode"))
+		ui.Column().Style(settingListStyle).Children(func() {
+			a.settingRow(tr("Current version"), "", settingControlStyle, func() {
+				ui.Text("v" + version.Version).Style(mutedStyle)
+			})
+			ui.Divider()
+			a.settingRow(tr("Update mode"), "", settingControlStyle, func() {
+				ui.SelectNamed(a.updateMode, []string{updateModeAuto, updateModeManual, updateModeOff}, updateModeName).Label(tr("Update mode")).Style(s.Width(s.Fill))
 			})
 		})
 		ui.Row().Style(rowStyle).Children(func() {
@@ -828,12 +984,15 @@ func (a *App) settingsView() {
 func (a *App) securityView() {
 	card(tr("TLS identity"), func() {
 		ui.Text(tr("Peers are authenticated with self-signed TLS certificates pinned by SHA-256 fingerprint. Trusted peer fingerprints are stored in v2:sha256: format.")).Style(mutedStyle)
-		ui.Form(func() {
-			ui.Field(tr("Certificate path"), func() { ui.TextInput(a.certPath).Placeholder("lan-mouse.pem").Label(tr("Certificate path")) })
-			ui.Field(tr("Key size"), func() { ui.TextInput(a.keySize).Placeholder("2048").Label(tr("Key size")).Style(s.Width(140)) })
+		ui.Column().Style(settingListStyle).Children(func() {
+			a.settingInputRow(tr("Certificate path"), "", "lan-mouse.pem", a.certPath, 200)
+			ui.Divider()
+			a.settingInputRow(tr("Key size"), "", "2048", a.keySize, 140)
+			ui.Divider()
+			a.settingToggleRow(tr("Enable TLS"), tr("Encrypt all protocol traffic and require peer certificates."), a.tlsEnabled)
+			ui.Divider()
+			a.settingToggleRow(tr("Check peer fingerprints"), tr("Pin peer certificates and trust new fingerprints on first use."), a.checkPeers)
 		})
-		a.toggleRow(tr("Enable TLS"), tr("Encrypt all protocol traffic and require peer certificates."), a.tlsEnabled)
-		a.toggleRow(tr("Check peer fingerprints"), tr("Pin peer certificates and trust new fingerprints on first use."), a.checkPeers)
 		ui.Row().Style(rowStyle).Children(func() {
 			primaryAction(tr("Generate / load identity"), nil, func() {
 				if err := a.generateIdentity(); err != nil {

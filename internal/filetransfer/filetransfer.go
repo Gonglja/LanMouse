@@ -1,6 +1,7 @@
-// Package fileclip implements clipboard file snapshots, streaming file sends
-// and disk-backed file receives.
-package fileclip
+// Package filetransfer implements drag-and-drop file snapshots, streaming
+// sends and disk-backed receives. File transfer is independent of the system
+// clipboard, which only carries text, HTML and bitmap data.
+package filetransfer
 
 import (
 	"crypto/rand"
@@ -22,10 +23,65 @@ import (
 // ErrCanceled is returned by a sender when the transfer was canceled.
 var ErrCanceled = errors.New("file transfer canceled")
 
+// maxRelativePathBytes mirrors the receiver's path limit so a sender never
+// emits a manifest that the peer is guaranteed to reject.
+const maxRelativePathBytes = 4096
+
 // partialSuffix marks an in-flight receive directory. Completed transfers are
-// renamed to drop the suffix so stale partial directories can be removed safely
-// without touching files that may still be referenced by the clipboard.
+// renamed to drop the suffix and kept for the session so received-files inbox
+// entries remain draggable out to another application.
 const partialSuffix = ".partial"
+
+// ReceivedFile records a completed inbound transfer for the GUI inbox. Its
+// receive directory is retained for the whole session so the listed paths stay
+// usable for drag-out.
+type ReceivedFile struct {
+	ID      uint32
+	Peer    string
+	Files   []string
+	At      time.Time
+	Pending bool
+}
+
+// Receive modes control what happens to completed inbound transfers.
+const (
+	// ReceiveModeInbox keeps received files in the session inbox so they
+	// can be dragged out.
+	ReceiveModeInbox = "inbox"
+	// ReceiveModeConfirm holds each completed transfer as pending until the
+	// user accepts or rejects it.
+	ReceiveModeConfirm = "confirm"
+	// ReceiveModeForce automatically places received files into the
+	// configured receive directory (or the inbox when none is set).
+	ReceiveModeForce = "force"
+)
+
+// NormalizeReceiveMode maps a configured value to a receive mode, defaulting
+// to the inbox mode.
+func NormalizeReceiveMode(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case ReceiveModeConfirm, "ask", "manual":
+		return ReceiveModeConfirm
+	case ReceiveModeForce, "auto", "folder":
+		return ReceiveModeForce
+	default:
+		return ReceiveModeInbox
+	}
+}
+
+// RemoveReceived deletes the paths of a received transfer the user rejected.
+func RemoveReceived(files []string) error {
+	var firstErr error
+	for _, f := range files {
+		if f == "" {
+			continue
+		}
+		if err := os.RemoveAll(f); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
 
 // File is one snapshot entry with its source path.
 type File struct {
@@ -35,7 +91,7 @@ type File struct {
 	Dir    bool
 }
 
-// Snapshot is a frozen view of clipboard files.
+// Snapshot is a frozen view of files to send.
 type Snapshot struct {
 	Files []File
 	Total uint64
@@ -80,7 +136,7 @@ func uniqueName(name string, used map[string]bool) string {
 	}
 }
 
-// TakeSnapshot expands clipboard paths into a deterministic file manifest.
+// TakeSnapshot expands dropped paths into a deterministic file manifest.
 func TakeSnapshot(paths []string) (*Snapshot, error) {
 	s := &Snapshot{}
 	used := map[string]bool{}
@@ -163,41 +219,6 @@ func walkDir(root, prefix string, used map[string]bool) ([]File, error) {
 	return out, nil
 }
 
-// Signature summarizes a clipboard path list recursively (including nested
-// files) with sizes and mtimes so self-triggered clipboard changes can be
-// ignored while nested edits still trigger a new transfer.
-func Signature(paths []string) string {
-	parts := make([]string, 0, len(paths)*3)
-	var walk func(p string)
-	walk = func(p string) {
-		info, err := os.Lstat(p)
-		if err != nil {
-			parts = append(parts, p+"|missing")
-			return
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			parts = append(parts, p+"|symlink")
-			return
-		}
-		parts = append(parts, fmt.Sprintf("%s|%d|%d|%v", p, info.Size(), info.ModTime().UnixNano(), info.IsDir()))
-		if !info.IsDir() {
-			return
-		}
-		entries, err := os.ReadDir(p)
-		if err != nil {
-			parts = append(parts, p+"|unreadable")
-			return
-		}
-		for _, de := range entries {
-			walk(filepath.Join(p, de.Name()))
-		}
-	}
-	for _, p := range paths {
-		walk(p)
-	}
-	return strings.Join(parts, "\n")
-}
-
 // Send streams the snapshot over protocol DFTR messages. write must send one
 // protocol message and may be called from the caller's goroutine.
 func (s *Snapshot) Send(id uint32, write func([]byte) error, canceled func() bool) error {
@@ -209,14 +230,14 @@ func (s *Snapshot) Send(id uint32, write func([]byte) error, canceled func() boo
 // file index.
 func (s *Snapshot) SendWithProgress(id uint32, write func([]byte) error, canceled func() bool, onProgress func(done, total uint64, current string, fileIndex int)) error {
 	isCanceled := func() bool { return canceled != nil && canceled() }
-	if s.Total > protocol.MaxFileClipboardSize {
+	if s.Total > protocol.MaxFileTransferSize {
 		return protocol.ErrLimitExceeded
 	}
 	if len(s.Files) > 0xFFFF {
 		return fmt.Errorf("too many files in clipboard snapshot: %d", len(s.Files))
 	}
 	for _, f := range s.Files {
-		if len(f.Path) > protocol.MaxStringLength {
+		if len(f.Path) > maxRelativePathBytes {
 			return protocol.ErrLimitExceeded
 		}
 	}
@@ -267,6 +288,11 @@ func (s *Snapshot) SendWithProgress(id uint32, write func([]byte) error, cancele
 				}
 				return rerr
 			}
+			if isCanceled() {
+				in.Close()
+				_ = write(protocol.FileCancelMessage(id))
+				return ErrCanceled
+			}
 			if err := write(protocol.FileChunkMessage(id, uint16(idx), offset, chunk[:read])); err != nil {
 				in.Close()
 				return err
@@ -293,6 +319,10 @@ func (s *Snapshot) SendWithProgress(id uint32, write func([]byte) error, cancele
 	if sent != s.Total {
 		_ = write(protocol.FileCancelMessage(id))
 		return fmt.Errorf("sent size %d does not match snapshot total %d", sent, s.Total)
+	}
+	if isCanceled() {
+		_ = write(protocol.FileCancelMessage(id))
+		return ErrCanceled
 	}
 	return write(protocol.FileEndMessage(id, s.Total))
 }
@@ -323,85 +353,53 @@ type rxState struct {
 // OnStart and OnProgress are optional UI callbacks. They run while the
 // receiver lock is held and must not call Receiver methods.
 type Receiver struct {
-	mu         sync.Mutex
-	BaseDir    string
+	mu      sync.Mutex
+	BaseDir string
+	// SaveDir, when non-empty, moves completed top-level entries there
+	// instead of leaving them in the session inbox.
+	SaveDir    string
 	Limit      uint64
 	OnStart    func(id uint32, total uint64, fileCount int)
 	OnProgress func(id uint32, done, total uint64, current string, fileIndex int)
+	OnComplete func(id uint32, files []string)
 	active     *rxState
 	lastDir    string
 	files      []string
 	lastID     uint32
 }
 
-// NewReceiver creates a receiver and clears stale transfer directories. The
-// newest completed transfer is kept so clipboard paths installed by a previous
-// process or connection remain valid for pasting.
+// NewReceiver creates a receiver and removes partial directories left by an
+// interrupted transfer. Completed receive directories are kept so received
+// files stay available to the inbox for the session.
 func NewReceiver(baseDir string, limit uint64) *Receiver {
-	if limit == 0 || limit > protocol.MaxFileClipboardSize {
-		limit = protocol.MaxFileClipboardSize
+	if limit == 0 || limit > protocol.MaxFileTransferSize {
+		limit = protocol.MaxFileTransferSize
 	}
 	r := &Receiver{BaseDir: baseDir, Limit: limit}
 	if baseDir != "" {
 		_ = os.MkdirAll(baseDir, 0o755)
-		if keep := cleanupBaseDir(baseDir); keep != "" {
-			r.lastDir = keep
-			r.files = topLevelFromDisk(keep)
-		}
+		cleanupPartials(baseDir)
 	}
 	return r
 }
 
-func cleanupBaseDir(base string) string {
+func cleanupPartials(base string) {
 	entries, err := os.ReadDir(base)
 	if err != nil {
-		return ""
+		return
 	}
-	var keepName string
-	var keepTime time.Time
 	for _, e := range entries {
 		name := e.Name()
 		p := filepath.Join(base, name)
 		if !e.IsDir() || strings.HasSuffix(name, partialSuffix) {
 			_ = os.RemoveAll(p)
-			continue
 		}
-		info, err := e.Info()
-		if err != nil {
-			_ = os.RemoveAll(p)
-			continue
-		}
-		if keepName == "" || info.ModTime().After(keepTime) {
-			if keepName != "" {
-				_ = os.RemoveAll(filepath.Join(base, keepName))
-			}
-			keepName = name
-			keepTime = info.ModTime()
-			continue
-		}
-		_ = os.RemoveAll(p)
 	}
-	if keepName == "" {
-		return ""
-	}
-	return filepath.Join(base, keepName)
-}
-
-func topLevelFromDisk(dir string) []string {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
-	out := make([]string, 0, len(entries))
-	for _, e := range entries {
-		out = append(out, filepath.Join(dir, e.Name()))
-	}
-	return out
 }
 
 // topLevelPaths returns the top-level file and directory entries of a
-// completed transfer in manifest order. The clipboard must receive those roots
-// rather than every nested file so copying a folder pastes back as a folder.
+// completed transfer in manifest order so a folder can be dragged out as one
+// item instead of every nested file separately.
 func topLevelPaths(dir string, entries []protocol.FileEntry) []string {
 	seen := make(map[string]bool)
 	out := make([]string, 0, len(entries))
@@ -425,13 +423,13 @@ func topLevelPaths(dir string, entries []protocol.FileEntry) []string {
 
 func (r *Receiver) limit() uint64 {
 	if r.Limit == 0 {
-		return protocol.MaxFileClipboardSize
+		return protocol.MaxFileTransferSize
 	}
 	return r.Limit
 }
 
 // Close aborts any in-flight transfer and removes its partial files. Completed
-// clipboard files are kept so the user can still paste them.
+// received files are kept so the inbox can still drag them out.
 func (r *Receiver) Close() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -527,7 +525,7 @@ func extractTransferID(payload []byte) (uint32, bool) {
 }
 
 func validateRelPath(p string) (clean string, isDir bool, err error) {
-	if p == "" || len(p) > 4096 {
+	if p == "" || len(p) > maxRelativePathBytes {
 		return "", false, errors.New("invalid file path length")
 	}
 	if strings.HasSuffix(p, "/") {
@@ -578,10 +576,10 @@ func (r *Receiver) handleStart(msg *protocol.DFTRMessage) Event {
 		return Event{Cancel: true, TransferID: id, Err: errors.New("manifest total mismatch")}
 	}
 	// Validation passed: replace any previous in-flight transfer. Previously
-	// completed clipboard files are kept until the new transfer completes.
+	// completed received files are kept for the session.
 	r.cleanupActive()
 	if r.BaseDir == "" {
-		r.BaseDir = filepath.Join(os.TempDir(), fmt.Sprintf("lan-mouse-clipboard-files-%d", os.Getpid()))
+		r.BaseDir = filepath.Join(os.TempDir(), fmt.Sprintf("lan-mouse-received-files-%d", os.Getpid()))
 	}
 	if err := os.MkdirAll(r.BaseDir, 0o755); err != nil {
 		return Event{Cancel: true, TransferID: id, Err: err}
@@ -768,13 +766,124 @@ func (r *Receiver) handleEnd(msg *protocol.DFTRMessage) Event {
 		return r.fail(st, err)
 	}
 	files := topLevelPaths(finalDir, st.entries)
-	oldDir := r.lastDir
-	r.lastDir = finalDir
+	savedTo := finalDir
+	if r.SaveDir != "" {
+		moved, err := moveCompleted(finalDir, files, r.SaveDir)
+		if err != nil {
+			_ = os.RemoveAll(finalDir)
+			r.active = nil
+			return Event{Cancel: true, TransferID: st.id, Err: err}
+		}
+		files = moved
+		savedTo = r.SaveDir
+	}
+	r.lastDir = savedTo
 	r.files = files
 	r.lastID = st.id
 	r.active = nil
-	if oldDir != "" && oldDir != finalDir {
-		_ = os.RemoveAll(oldDir)
+	if r.OnComplete != nil {
+		r.OnComplete(st.id, files)
 	}
 	return Event{Complete: true, TransferID: st.id}
+}
+
+// moveCompleted moves top-level entries of a completed transfer into dir,
+// renaming entries that would overwrite existing ones. It removes the source
+// transfer directory once everything moved.
+func moveCompleted(srcDir string, top []string, dir string) ([]string, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	moved := make([]string, 0, len(top))
+	for _, src := range top {
+		info, err := os.Lstat(src)
+		if err != nil {
+			return moved, err
+		}
+		name := uniqueDestName(dir, filepath.Base(src), info.IsDir())
+		dst := filepath.Join(dir, name)
+		if err := movePath(src, dst); err != nil {
+			return moved, err
+		}
+		moved = append(moved, dst)
+	}
+	_ = os.RemoveAll(srcDir)
+	return moved, nil
+}
+
+// uniqueDestName returns name, or "name (n)" / "stem (n).ext" when dir
+// already contains it.
+func uniqueDestName(dir, name string, isDir bool) string {
+	if _, err := os.Lstat(filepath.Join(dir, name)); err != nil {
+		return name
+	}
+	ext := ""
+	stem := name
+	if !isDir {
+		if e := filepath.Ext(name); e != "" && e != name {
+			ext = e
+			stem = strings.TrimSuffix(name, e)
+		}
+	}
+	for i := 1; ; i++ {
+		candidate := fmt.Sprintf("%s (%d)%s", stem, i, ext)
+		if _, err := os.Lstat(filepath.Join(dir, candidate)); err != nil {
+			return candidate
+		}
+	}
+}
+
+// movePath renames src to dst, falling back to a recursive copy when the
+// destination is on another filesystem.
+func movePath(src, dst string) error {
+	if err := os.Rename(src, dst); err == nil {
+		return nil
+	}
+	if err := copyEntry(src, dst); err != nil {
+		return err
+	}
+	return os.RemoveAll(src)
+}
+
+func copyEntry(src, dst string) error {
+	info, err := os.Lstat(src)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return copyFile(src, dst, info.Mode().Perm())
+	}
+	if err := os.MkdirAll(dst, info.Mode().Perm()|0o700); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if err := copyEntry(filepath.Join(src, e.Name()), filepath.Join(dst, e.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func copyFile(src, dst string, mode os.FileMode) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode|0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
 }

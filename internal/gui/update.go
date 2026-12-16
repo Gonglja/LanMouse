@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/Gonglja/LanMouse/internal/config"
 	"github.com/Gonglja/LanMouse/internal/updater"
 	"github.com/Gonglja/LanMouse/internal/version"
+	"github.com/egoist/mygo"
 )
 
 const (

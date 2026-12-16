@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Gonglja/LanMouse/internal/fileclip"
+	"github.com/Gonglja/LanMouse/internal/filetransfer"
 )
 
 func TestFileTransferFormatting(t *testing.T) {
@@ -24,17 +24,17 @@ func TestFileTransferFormatting(t *testing.T) {
 	if got := formatRate(2048); got != "2.0 KB/s" {
 		t.Fatalf("formatRate = %q", got)
 	}
-	p := fileclip.Progress{Total: 100, Done: 50}
+	p := filetransfer.Progress{Total: 100, Done: 50}
 	if got := transferPercent(p); got != 0.5 {
 		t.Fatalf("percent = %v", got)
 	}
-	if got := transferPercent(fileclip.Progress{Total: 0, State: fileclip.TransferDone}); got != 1 {
+	if got := transferPercent(filetransfer.Progress{Total: 0, State: filetransfer.TransferDone}); got != 1 {
 		t.Fatalf("done percent with zero total = %v", got)
 	}
-	if got := transferPercent(fileclip.Progress{Total: 0, State: fileclip.TransferActive}); got != 0 {
+	if got := transferPercent(filetransfer.Progress{Total: 0, State: filetransfer.TransferActive}); got != 0 {
 		t.Fatalf("active percent with zero total = %v", got)
 	}
-	p.Direction = fileclip.DirectionSend
+	p.Direction = filetransfer.DirectionSend
 	p.Peer = "laptop"
 	if got := transferDirectionLabel(p); got != "Sending to laptop" {
 		t.Fatalf("direction label = %q", got)
@@ -42,11 +42,11 @@ func TestFileTransferFormatting(t *testing.T) {
 	if got := transferDetailLabel(p); !strings.Contains(got, "50%") || !strings.Contains(got, "100 B") {
 		t.Fatalf("detail label = %q", got)
 	}
-	p.Direction = fileclip.DirectionReceive
+	p.Direction = filetransfer.DirectionReceive
 	if got := transferDirectionLabel(p); got != "Receiving from laptop" {
 		t.Fatalf("receive label = %q", got)
 	}
-	if got := transferDetailLabel(fileclip.Progress{State: fileclip.TransferFailed, Error: "disk full"}); got != "Transfer failed: disk full" {
+	if got := transferDetailLabel(filetransfer.Progress{State: filetransfer.TransferFailed, Error: "disk full"}); got != "Transfer failed: disk full" {
 		t.Fatalf("failed label = %q", got)
 	}
 }

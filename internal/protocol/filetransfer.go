@@ -5,7 +5,8 @@ import (
 	"fmt"
 )
 
-// DFTR message kinds for the clipboard file-transfer extension.
+// DFTR message kinds for the direct file-transfer extension. File transfer
+// is independent of the system clipboard.
 const (
 	FileTransferStart  uint8 = 1
 	FileTransferChunk  uint8 = 2
@@ -13,13 +14,13 @@ const (
 	FileTransferCancel uint8 = 4
 )
 
-// FileEntry describes one file in a clipboard file transfer.
+// FileEntry describes one file in a direct file transfer.
 type FileEntry struct {
 	Path string
 	Size uint64
 }
 
-// DFTRMessage is a decoded clipboard file-transfer message.
+// DFTRMessage is a decoded direct file-transfer message.
 type DFTRMessage struct {
 	Kind       uint8
 	TransferID uint32
@@ -30,8 +31,8 @@ type DFTRMessage struct {
 	Data       []byte
 }
 
-// ClientFileTransferMessage announces whether a client supports clipboard
-// file transfer.
+// ClientFileTransferMessage announces whether a client supports direct file
+// transfer (CFTR).
 func ClientFileTransferMessage(enabled bool) []byte {
 	if enabled {
 		return NewWriter(MsgCFileTransfer).U8(1).Bytes()
@@ -89,7 +90,7 @@ func ParseDFTR(payload []byte) (*DFTRMessage, error) {
 			return nil, err
 		}
 		m.TotalBytes = total
-		if total > MaxFileClipboardSize {
+		if total > MaxFileTransferSize {
 			return nil, ErrLimitExceeded
 		}
 		m.Files = make([]FileEntry, 0, count)

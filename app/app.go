@@ -7,12 +7,13 @@ import (
 	"image"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/Gonglja/LanMouse/internal/client"
 	"github.com/Gonglja/LanMouse/internal/config"
-	"github.com/Gonglja/LanMouse/internal/fileclip"
+	"github.com/Gonglja/LanMouse/internal/filetransfer"
 	"github.com/Gonglja/LanMouse/internal/hotkey"
 	"github.com/Gonglja/LanMouse/internal/input"
 	"github.com/Gonglja/LanMouse/internal/ipc"
@@ -70,7 +71,8 @@ type Status struct {
 	Connected     bool
 	Address       string
 	ProtocolMinor uint16
-	FileTransfers []fileclip.Progress
+	FileTransfers []filetransfer.Progress
+	ReceivedFiles []filetransfer.ReceivedFile
 }
 
 // Status returns a point-in-time snapshot of the core.
@@ -86,10 +88,12 @@ func (c *Core) Status() Status {
 			st.Address = a.String()
 		}
 		st.FileTransfers = c.Server.FileTransfers()
+		st.ReceivedFiles = c.Server.ReceivedFiles()
 	} else if c.Client != nil {
 		st.Connected = c.Client.Connected()
 		st.ProtocolMinor = c.Client.Version()
 		st.FileTransfers = c.Client.FileTransfers()
+		st.ReceivedFiles = c.Client.ReceivedFiles()
 	}
 	return st
 }
@@ -107,10 +111,11 @@ func Start(opts Options) (*Core, error) {
 	if log == nil {
 		log = logging.New(m.Values.GetDefaulted(config.KeyLogLevel), "")
 	}
-	clipboardDir, sharedClipboardDir := clipboardFilesDir(m.SettingsPath())
-	if sharedClipboardDir {
-		log.Warn("running as a different Windows user than the console session; using shared clipboard directory", "dir", clipboardDir)
+	fileDir, sharedDir := fileTransferDir(m.SettingsPath())
+	if sharedDir {
+		log.Warn("running as a different Windows user than the console session; using shared received-files directory", "dir", fileDir)
 	}
+	receiveMode, receiveDir := receiveOptions(m)
 	core := &Core{Mode: opts.Mode, Manager: m, Log: log}
 	if attached, err := attachExisting(opts.MultiInstance); err == nil && attached {
 		return nil, fmt.Errorf("an instance is already running")
@@ -181,8 +186,10 @@ func Start(opts Options) (*Core, error) {
 			QUIC:               useQUIC,
 			ClipboardEnabled:   m.Values.BoolDefaulted(config.KeyServerEnableClipboard),
 			MaxClipboardKB:     m.Values.IntDefaulted(config.KeyServerClipboardSize) * 1024,
-			MaxClipboardFileKB: m.Values.IntDefaulted(config.KeyServerClipboardSize) * 1024,
-			ClipboardFilesDir:  clipboardDir,
+			MaxFileTransferKB:  m.Values.IntDefaulted(config.KeyServerClipboardSize) * 1024,
+			FileTransferDir:    fileDir,
+			ReceiveMode:        receiveMode,
+			ReceiveDir:         receiveDir,
 			RelativeMoves:      m.Values.BoolDefaulted(config.KeyServerRelativeMouse),
 			Hotkeys:            hotkeyRules,
 			EnableEnterCommand: m.Values.BoolDefaulted(config.KeyCoreEnableEnterCommand), EnterCommand: m.Values.GetDefaulted(config.KeyCoreEnterCommand),
@@ -217,12 +224,14 @@ func Start(opts Options) (*Core, error) {
 			Settings: m.Values, Input: backend, Log: log,
 			ServerHosts: hosts,
 			Port:        m.Values.IntDefaulted(config.KeyCorePort), TLSConfig: tlsCfg,
-			QUIC:                 useQUIC,
-			Name:                 m.Values.GetDefaulted(config.KeyCoreComputerName),
-			ReconnectMin:         reconnectMin,
-			ReconnectMax:         reconnectMax,
-			ClipboardFileLimitKB: m.Values.IntDefaulted(config.KeyServerClipboardSize) * 1024,
-			ClipboardFilesDir:    clipboardDir,
+			QUIC:                useQUIC,
+			Name:                m.Values.GetDefaulted(config.KeyCoreComputerName),
+			ReconnectMin:        reconnectMin,
+			ReconnectMax:        reconnectMax,
+			FileTransferLimitKB: m.Values.IntDefaulted(config.KeyServerClipboardSize) * 1024,
+			FileTransferDir:     fileDir,
+			ReceiveMode:         receiveMode,
+			ReceiveDir:          receiveDir,
 		})
 		go func() {
 			if err := cl.Run(); err != nil {
@@ -254,6 +263,17 @@ func Start(opts Options) (*Core, error) {
 	_ = core.IPC.Listen()
 	core.IPC.Broadcast("connectionState", "connected")
 	return core, nil
+}
+
+// receiveOptions reads the configured inbound file transfer policy. A
+// relative receive directory is resolved against the settings directory.
+func receiveOptions(m *config.Manager) (mode, dir string) {
+	mode = filetransfer.NormalizeReceiveMode(m.Values.Get(config.KeyFileTransferReceiveMode))
+	dir = strings.TrimSpace(m.Values.Get(config.KeyFileTransferReceiveDir))
+	if dir != "" && !filepath.IsAbs(dir) {
+		dir = filepath.Join(m.SettingsPath(), dir)
+	}
+	return mode, dir
 }
 
 func protocolDisplayName(m *config.Manager) string {

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Gonglja/LanMouse/internal/fileclip"
+	"github.com/Gonglja/LanMouse/internal/filetransfer"
 	"github.com/Gonglja/LanMouse/internal/input"
 	"github.com/Gonglja/LanMouse/internal/protocol"
 	"github.com/Gonglja/LanMouse/internal/secure"
@@ -175,13 +175,13 @@ func TestDialHostUsesTCPWhenQUICDisabled(t *testing.T) {
 	}
 }
 
-func TestApplyOptionsFileClipboard(t *testing.T) {
+func TestApplyOptionsFileTransfer(t *testing.T) {
 	c := New(Options{Name: "client"})
 	c.applyOptions(map[uint32]int32{
-		protocol.OptionClipboardSharing:      1,
-		protocol.OptionClipboardSharingSize:  100 * 1024,
-		protocol.OptionClipboardFileTransfer: 1,
-		protocol.OptionClipboardFileLimit:    100 * 1024,
+		protocol.OptionClipboardSharing:     1,
+		protocol.OptionClipboardSharingSize: 100 * 1024,
+		protocol.OptionFileTransfer:         1,
+		protocol.OptionFileTransferLimit:    100 * 1024,
 	})
 	if !c.fileTransferEnabled {
 		t.Fatal("file transfer should be enabled by FCLP")
@@ -191,6 +191,19 @@ func TestApplyOptionsFileClipboard(t *testing.T) {
 	}
 	if c.clipboardLimit != protocol.MaxClipboardSize {
 		t.Fatalf("clipboard limit = %d", c.clipboardLimit)
+	}
+	// File transfer stays enabled when clipboard sharing is explicitly off.
+	c.applyOptions(map[uint32]int32{
+		protocol.OptionClipboardSharing:     0,
+		protocol.OptionClipboardSharingSize: 0,
+		protocol.OptionFileTransfer:         1,
+		protocol.OptionFileTransferLimit:    100 * 1024,
+	})
+	if c.clipboardEnabled {
+		t.Fatal("clipboard sharing should be disabled by CLPS=0")
+	}
+	if !c.fileTransferEnabled {
+		t.Fatal("file transfer must be independent of clipboard sharing")
 	}
 	c.applyOptions(map[uint32]int32{protocol.OptionClipboardSharingSize: 0})
 	if c.fileTransferEnabled {
@@ -220,39 +233,31 @@ func (c *recordingConn) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// fileBackend is a headless backend that implements the optional file clipboard.
-type fileBackend struct{ *input.Noop }
-
-func (b *fileBackend) ClipboardFiles() ([]string, error) { return nil, nil }
-func (b *fileBackend) SetClipboardFiles([]string) error  { return nil }
-
-type plainBackend struct{ *input.Noop }
-
 func dsopPayload() []byte {
 	return protocol.SetOptions([]uint32{
 		protocol.OptionClipboardSharing, 1,
 		protocol.OptionClipboardSharingSize, 100 * 1024,
-		protocol.OptionClipboardFileTransfer, 1,
-		protocol.OptionClipboardFileLimit, 100 * 1024,
+		protocol.OptionFileTransfer, 1,
+		protocol.OptionFileTransferLimit, 100 * 1024,
 	})
 }
 
-func TestFileCapabilityRequiresBackendAndReconnect(t *testing.T) {
-	// A backend without FileClipboard (e.g. Android) must not advertise CFTR.
-	plain := New(Options{Name: "cli", Input: &plainBackend{Noop: input.NewNoop()}})
+func TestFileCapabilityAdvertisedAndReconnect(t *testing.T) {
+	// Android and other clients without a transfer UI opt out.
+	disabled := New(Options{Name: "cli", Input: input.NewNoop(), DisableFileTransfer: true})
 	conn := &recordingConn{}
-	if err := plain.handle(conn, dsopPayload()); err != nil {
+	if err := disabled.handle(conn, dsopPayload()); err != nil {
 		t.Fatal(err)
 	}
 	conn.mu.Lock()
 	writes := len(conn.writes)
 	conn.mu.Unlock()
 	if writes != 0 {
-		t.Fatalf("client without FileClipboard wrote %d CFTR frames", writes)
+		t.Fatalf("disabled client wrote %d CFTR frames", writes)
 	}
 
-	// A real FileClipboard backend advertises CFTR again after reconnect.
-	cli := New(Options{Name: "cli", Input: &fileBackend{Noop: input.NewNoop()}})
+	// A desktop client advertises CFTR and sends it again after reconnect.
+	cli := New(Options{Name: "cli", Input: input.NewNoop()})
 	rec := &recordingConn{}
 	if err := cli.handle(rec, dsopPayload()); err != nil {
 		t.Fatal(err)
@@ -274,10 +279,29 @@ func TestFileCapabilityRequiresBackendAndReconnect(t *testing.T) {
 	if secondWrites <= firstWrites {
 		t.Fatal("CFTR was not sent again after reconnect")
 	}
+
+	// Clipboard sharing off must not suppress CFTR.
+	noClip := New(Options{Name: "cli", Input: input.NewNoop()})
+	rec2 := &recordingConn{}
+	payload := protocol.SetOptions([]uint32{
+		protocol.OptionClipboardSharing, 0,
+		protocol.OptionClipboardSharingSize, 0,
+		protocol.OptionFileTransfer, 1,
+		protocol.OptionFileTransferLimit, 100 * 1024,
+	})
+	if err := noClip.handle(rec2, payload); err != nil {
+		t.Fatal(err)
+	}
+	rec2.mu.Lock()
+	noClipWrites := len(rec2.writes)
+	rec2.mu.Unlock()
+	if noClipWrites == 0 {
+		t.Fatal("CFTR was not sent with clipboard sharing disabled")
+	}
 }
 
 func TestReceiveFileIgnoredWithoutNegotiation(t *testing.T) {
-	cli := New(Options{Name: "cli", Input: &fileBackend{Noop: input.NewNoop()}, ClipboardFilesDir: t.TempDir()})
+	cli := New(Options{Name: "cli", Input: input.NewNoop(), FileTransferDir: t.TempDir()})
 	cli.clipboardEnabled = true
 	// FCLP was not negotiated, so DFTR must be ignored.
 	start := protocol.FileStartMessage(1, 3, []protocol.FileEntry{{Path: "a.txt", Size: 3}})
@@ -289,8 +313,35 @@ func TestReceiveFileIgnoredWithoutNegotiation(t *testing.T) {
 	}
 }
 
+func TestClipboardGrabDoesNotAbortIncomingFile(t *testing.T) {
+	cli := New(Options{Name: "cli", Input: input.NewNoop(), FileTransferDir: t.TempDir()})
+	cli.clipboardEnabled = true
+	cli.fileTransferEnabled = true
+	cli.version = 6
+	conn := &recordingConn{}
+	start := protocol.FileStartMessage(21, 4, []protocol.FileEntry{{Path: "part.bin", Size: 4}})
+	if err := cli.handle(conn, start); err != nil {
+		t.Fatal(err)
+	}
+	if p, ok := cli.fileTracker.Lookup(21); !ok || p.State != filetransfer.TransferActive {
+		t.Fatalf("receive transfer not started: %+v ok=%v", p, ok)
+	}
+	if err := cli.handle(conn, protocol.ClipboardGrab(0, 7)); err != nil {
+		t.Fatal(err)
+	}
+	if p, ok := cli.fileTracker.Lookup(21); !ok || p.State != filetransfer.TransferActive {
+		t.Fatalf("receive transfer changed on CCLP: %+v ok=%v", p, ok)
+	}
+	for _, p := range conn.writes {
+		msg, err := protocol.ParseDFTR(p)
+		if err == nil && msg.Kind == protocol.FileTransferCancel && msg.TransferID == 21 {
+			t.Fatal("client sent DFTR Cancel for text clipboard grab")
+		}
+	}
+}
+
 func TestPeerCancelStopsOutgoingFileSend(t *testing.T) {
-	cli := New(Options{Name: "cli", Input: &fileBackend{Noop: input.NewNoop()}, ClipboardFilesDir: t.TempDir()})
+	cli := New(Options{Name: "cli", Input: input.NewNoop(), FileTransferDir: t.TempDir()})
 	cli.clipboardEnabled = true
 	cli.fileTransferEnabled = true
 	cli.setOutFileID(42)
@@ -335,7 +386,7 @@ func TestOnErrorCalledOnConnectFailure(t *testing.T) {
 }
 
 func TestClientFileTransferProgress(t *testing.T) {
-	cli := New(Options{Name: "cli", Input: &fileBackend{Noop: input.NewNoop()}, ClipboardFilesDir: t.TempDir()})
+	cli := New(Options{Name: "cli", Input: input.NewNoop(), FileTransferDir: t.TempDir()})
 	cli.clipboardEnabled = true
 	cli.fileTransferEnabled = true
 	start := protocol.FileStartMessage(1, 6, []protocol.FileEntry{{Path: "a.txt", Size: 6}})
@@ -343,7 +394,7 @@ func TestClientFileTransferProgress(t *testing.T) {
 		t.Fatal(err)
 	}
 	list := cli.FileTransfers()
-	if len(list) != 1 || list[0].State != fileclip.TransferActive || list[0].Direction != fileclip.DirectionReceive || list[0].Total != 6 || list[0].FileCount != 1 {
+	if len(list) != 1 || list[0].State != filetransfer.TransferActive || list[0].Direction != filetransfer.DirectionReceive || list[0].Total != 6 || list[0].FileCount != 1 {
 		t.Fatalf("active receive progress = %+v", list)
 	}
 	if err := cli.handle(nil, protocol.FileChunkMessage(1, 0, 0, []byte("hello!"))); err != nil {
@@ -357,13 +408,13 @@ func TestClientFileTransferProgress(t *testing.T) {
 		t.Fatal(err)
 	}
 	list = cli.FileTransfers()
-	if len(list) != 1 || list[0].State != fileclip.TransferDone || list[0].Done != 6 || list[0].Peer != "server" {
+	if len(list) != 1 || list[0].State != filetransfer.TransferDone || list[0].Done != 6 || list[0].Peer != "server" {
 		t.Fatalf("finished receive progress = %+v", list)
 	}
 }
 
 func TestClientCancelReceiveFileTransfer(t *testing.T) {
-	cli := New(Options{Name: "cli", Input: &fileBackend{Noop: input.NewNoop()}, ClipboardFilesDir: t.TempDir()})
+	cli := New(Options{Name: "cli", Input: input.NewNoop(), FileTransferDir: t.TempDir()})
 	cli.clipboardEnabled = true
 	cli.fileTransferEnabled = true
 	conn := &recordingConn{}
@@ -381,7 +432,7 @@ func TestClientCancelReceiveFileTransfer(t *testing.T) {
 		t.Fatal("CancelFileTransfer returned false")
 	}
 	list := cli.FileTransfers()
-	if len(list) != 1 || list[0].State != fileclip.TransferCanceled {
+	if len(list) != 1 || list[0].State != filetransfer.TransferCanceled {
 		t.Fatalf("canceled receive progress = %+v", list)
 	}
 	if entries, _ := os.ReadDir(cli.fileReceiver.BaseDir); len(entries) != 0 {
@@ -407,8 +458,8 @@ func TestClientCancelReceiveFileTransfer(t *testing.T) {
 }
 
 func TestClientCancelSendFileTransfer(t *testing.T) {
-	cli := New(Options{Name: "cli", Input: &fileBackend{Noop: input.NewNoop()}, ClipboardFilesDir: t.TempDir()})
-	cli.fileTracker.Start(42, fileclip.DirectionSend, "server", 100, 1)
+	cli := New(Options{Name: "cli", Input: input.NewNoop(), FileTransferDir: t.TempDir()})
+	cli.fileTracker.Start(42, filetransfer.DirectionSend, "server", 100, 1)
 	cli.setOutFileID(42)
 	gen := cli.nextFileGen()
 	if !cli.CancelFileTransfer(42) {
@@ -418,10 +469,57 @@ func TestClientCancelSendFileTransfer(t *testing.T) {
 		t.Fatal("outgoing transfer generation not canceled")
 	}
 	list := cli.FileTransfers()
-	if len(list) != 1 || list[0].State != fileclip.TransferCanceled {
+	if len(list) != 1 || list[0].State != filetransfer.TransferCanceled {
 		t.Fatalf("canceled send progress = %+v", list)
 	}
 	if cli.CancelFileTransfer(42) {
 		t.Fatal("canceling finished transfer should return false")
+	}
+}
+
+func TestClientReceiveModeOptionsAndPendingFiles(t *testing.T) {
+	dest := filepath.Join(t.TempDir(), "received")
+	cli := New(Options{Name: "cli", Input: input.NewNoop(), FileTransferDir: t.TempDir(),
+		ReceiveMode: filetransfer.ReceiveModeForce, ReceiveDir: dest})
+	if cli.fileReceiver.SaveDir != dest {
+		t.Fatalf("force receive SaveDir = %q, want %q", cli.fileReceiver.SaveDir, dest)
+	}
+
+	inbox := New(Options{Name: "cli", Input: input.NewNoop(), FileTransferDir: t.TempDir(),
+		ReceiveMode: filetransfer.ReceiveModeConfirm})
+	dir := t.TempDir()
+	file := filepath.Join(dir, "report.pdf")
+	if err := os.WriteFile(file, []byte("pdf"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inbox.addReceivedFiles(7, "server", []string{file}, true)
+	list := inbox.ReceivedFiles()
+	if len(list) != 1 || !list[0].Pending {
+		t.Fatalf("pending received files = %+v", list)
+	}
+	if !inbox.AcceptReceivedFile(7) {
+		t.Fatal("AcceptReceivedFile returned false")
+	}
+	list = inbox.ReceivedFiles()
+	if len(list) != 1 || list[0].Pending {
+		t.Fatalf("accepted received files = %+v", list)
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Fatalf("accepted file was removed: %v", err)
+	}
+
+	rejected := filepath.Join(dir, "keep.txt")
+	if err := os.WriteFile(rejected, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inbox.addReceivedFiles(8, "server", []string{rejected}, true)
+	if err := inbox.RejectReceivedFile(8); err != nil {
+		t.Fatal(err)
+	}
+	if got := inbox.ReceivedFiles(); len(got) != 1 || got[0].ID != 7 {
+		t.Fatalf("received files after reject = %+v", got)
+	}
+	if _, err := os.Stat(rejected); !os.IsNotExist(err) {
+		t.Fatalf("rejected file still exists: %v", err)
 	}
 }

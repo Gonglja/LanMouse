@@ -23,10 +23,12 @@ const (
 	KeepAliveRate               = 3.0
 	KeepAlivesUntilDeath        = 3.0
 	ClipboardChunkSize          = 512 * 1024
-	ClipboardEnd                = 2
-	MaxClipboardSize            = 100 << 20
-	MaxFileClipboardSize        = 16 << 30
-	FileChunkSize               = 512 << 10
+	// ClipboardEnd is one past the last in-memory clipboard format
+	// (text=0, HTML=1, bitmap=2). Files are never carried by the clipboard.
+	ClipboardEnd        = 3
+	MaxClipboardSize    = 100 << 20
+	MaxFileTransferSize = 16 << 30
+	FileChunkSize       = 512 << 10
 )
 
 // Message codes.
@@ -118,8 +120,8 @@ var (
 	OptionDisableLockToComputer      = OptionCode("DLTS")
 	OptionClipboardSharing           = OptionCode("CLPS")
 	OptionClipboardSharingSize       = OptionCode("CLSZ")
-	OptionClipboardFileTransfer      = OptionCode("FCLP")
-	OptionClipboardFileLimit         = OptionCode("FLMT")
+	OptionFileTransfer               = OptionCode("FCLP")
+	OptionFileTransferLimit          = OptionCode("FLMT")
 )
 
 // Modifier masks.

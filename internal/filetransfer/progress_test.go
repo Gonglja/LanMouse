@@ -1,4 +1,4 @@
-package fileclip
+package filetransfer
 
 import (
 	"sync"

@@ -15,7 +15,7 @@ func TestPrimaryButtonsKeepAccentWhenWindowInactive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tt := ui.NewTester(a.view, 1100, 1800)
+	tt := ui.NewTester(a.view, 1100, 3000)
 	if err := tt.Click("Server settings"); err != nil {
 		t.Fatalf("click Server settings: %v", err)
 	}

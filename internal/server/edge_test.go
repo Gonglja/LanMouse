@@ -22,7 +22,7 @@ func edgeTestServer(t *testing.T, side serverconfig.Direction) (*Server, *input.
 	_ = cfg.AddComputer("client1")
 	if err := cfg.AddLink(serverconfig.Link{
 		Computer: "host", Side: side,
-		Src: serverconfig.Interval{Start: 0, End: 1},
+		Src:    serverconfig.Interval{Start: 0, End: 1},
 		Target: "client1", Dst: serverconfig.Interval{Start: 0, End: 1},
 	}); err != nil {
 		t.Fatal(err)
@@ -267,7 +267,7 @@ func TestSecondaryReturnsToPrimaryFacingEdge(t *testing.T) {
 	_ = cfg.AddComputer("client1")
 	if err := cfg.AddLink(serverconfig.Link{
 		Computer: "host", Side: serverconfig.Left,
-		Src: serverconfig.Interval{Start: 0, End: 1},
+		Src:    serverconfig.Interval{Start: 0, End: 1},
 		Target: "client1", Dst: serverconfig.Interval{Start: 0, End: 1},
 	}); err != nil {
 		t.Fatal(err)
@@ -402,7 +402,7 @@ func TestSecondaryExitWithoutNeighborDoesNotWrapToPrimary(t *testing.T) {
 	_ = cfg.AddComputer("client1")
 	if err := cfg.AddLink(serverconfig.Link{
 		Computer: "host", Side: serverconfig.Left,
-		Src: serverconfig.Interval{Start: 0, End: 1},
+		Src:    serverconfig.Interval{Start: 0, End: 1},
 		Target: "client1", Dst: serverconfig.Interval{Start: 0, End: 1},
 	}); err != nil {
 		t.Fatal(err)

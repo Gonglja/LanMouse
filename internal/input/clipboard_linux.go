@@ -4,10 +4,8 @@ package input
 
 import (
 	"bytes"
-	"net/url"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -72,73 +70,6 @@ func (b *LinuxClipboard) SetClipboard(format uint32, data []byte) error {
 	return nil
 }
 
-// ClipboardFiles reads a text/uri-list file clipboard.
-func (b *LinuxClipboard) ClipboardFiles() ([]string, error) {
-	var cmd *exec.Cmd
-	if b.wayland.Load() {
-		cmd = exec.Command("wl-paste", "--no-newline", "--type", "text/uri-list")
-	} else {
-		cmd = exec.Command("xclip", "-selection", "clipboard", "-t", "text/uri-list", "-o")
-	}
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, nil
-	}
-	return parseURIList(out), nil
-}
-
-// SetClipboardFiles writes a text/uri-list file clipboard.
-func (b *LinuxClipboard) SetClipboardFiles(paths []string) error {
-	data := []byte(encodeURIList(paths))
-	var cmd *exec.Cmd
-	if b.wayland.Load() {
-		cmd = exec.Command("wl-copy", "--type", "text/uri-list")
-	} else {
-		cmd = exec.Command("xclip", "-selection", "clipboard", "-t", "text/uri-list", "-i")
-	}
-	cmd.Stdin = bytes.NewReader(data)
-	if err := cmd.Run(); err != nil {
-		return err
-	}
-	b.mu.Lock()
-	b.last = "files\x00" + strings.Join(paths, "\n")
-	b.mu.Unlock()
-	return nil
-}
-
-func parseURIList(data []byte) []string {
-	var paths []string
-	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		u, err := url.Parse(line)
-		if err != nil || u.Scheme != "file" {
-			continue
-		}
-		p := u.Path
-		if p == "" {
-			continue
-		}
-		paths = append(paths, filepath.FromSlash(p))
-	}
-	return paths
-}
-
-func encodeURIList(paths []string) string {
-	var b strings.Builder
-	for _, p := range paths {
-		if p == "" {
-			continue
-		}
-		u := url.URL{Scheme: "file", Path: filepath.ToSlash(p)}
-		b.WriteString(u.String())
-		b.WriteString("\r\n")
-	}
-	return b.String()
-}
-
 // ClipboardChanged polls the clipboard for changes.
 func (b *LinuxClipboard) ClipboardChanged() <-chan uint32 { return b.changed }
 
@@ -154,18 +85,13 @@ func (b *LinuxClipboard) Watch() {
 				return
 			default:
 			}
-			var sig string
-			var id uint32 = FormatText
-			if files, err := b.ClipboardFiles(); err == nil && len(files) > 0 {
-				sig = "files\x00" + strings.Join(files, "\n")
-				id = FormatFiles
-			} else if d, err := b.Clipboard(FormatText); err == nil {
-				sig = "text\x00" + string(d)
-				id = FormatText
-			} else {
+			d, err := b.Clipboard(FormatText)
+			if err != nil {
 				time.Sleep(250 * time.Millisecond)
 				continue
 			}
+			sig := "text\x00" + string(d)
+			var id uint32 = FormatText
 			b.mu.Lock()
 			if sig != b.last {
 				b.last = sig

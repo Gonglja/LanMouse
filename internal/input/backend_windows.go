@@ -3,7 +3,6 @@
 package input
 
 import (
-	"encoding/binary"
 	"fmt"
 	"image"
 	"sync"
@@ -50,7 +49,6 @@ const (
 	mouseEventWheel      = 0x0800
 	mouseEventHWheel     = 0x1000
 	cfUnicodeText        = 13
-	cfHDrop              = 15
 	gmemMoveable         = 0x0002
 )
 
@@ -445,125 +443,6 @@ func (b *WindowsBackend) SetClipboard(format uint32, data []byte) error {
 	procEmptyClipboard.Call()
 	if r, _, e := procSetClipboardData.Call(cfUnicodeText, h); r == 0 {
 		// Ownership stays with us when SetClipboardData fails.
-		procGlobalFree.Call(h)
-		return e
-	}
-	return nil
-}
-
-// encodeHDrop builds a CF_HDROP payload (DROPFILES header + UTF-16 path list).
-func encodeHDrop(paths []string) []byte {
-	var body []uint16
-	for _, p := range paths {
-		if p == "" {
-			continue
-		}
-		body = append(body, syscall.StringToUTF16(p)...)
-	}
-	if len(body) == 0 {
-		return nil
-	}
-	body = append(body, 0) // double NUL terminator
-	out := make([]byte, 20+len(body)*2)
-	binary.LittleEndian.PutUint32(out[0:4], 20)  // pFiles
-	binary.LittleEndian.PutUint32(out[16:20], 1) // fWide
-	for i, v := range body {
-		binary.LittleEndian.PutUint16(out[20+i*2:], v)
-	}
-	return out
-}
-
-// decodeHDrop parses a CF_HDROP payload into a file path list.
-func decodeHDrop(buf []byte) ([]string, error) {
-	if len(buf) < 20 {
-		return nil, fmt.Errorf("short CF_HDROP payload")
-	}
-	off := int(binary.LittleEndian.Uint32(buf[0:4]))
-	wide := binary.LittleEndian.Uint32(buf[16:20])
-	if wide == 0 {
-		return nil, fmt.Errorf("ANSI CF_HDROP unsupported")
-	}
-	if off < 20 || off >= len(buf) {
-		return nil, fmt.Errorf("invalid CF_HDROP offset")
-	}
-	var out []string
-	for off+2 <= len(buf) {
-		start := off
-		for off+2 <= len(buf) {
-			ch := binary.LittleEndian.Uint16(buf[off:])
-			if ch == 0 {
-				break
-			}
-			off += 2
-		}
-		if off == start {
-			break // empty string terminates the list
-		}
-		u := make([]uint16, 0, (off-start)/2)
-		for i := start; i < off; i += 2 {
-			u = append(u, binary.LittleEndian.Uint16(buf[i:]))
-		}
-		out = append(out, syscall.UTF16ToString(u))
-		if off+2 > len(buf) {
-			break
-		}
-		off += 2 // skip NUL
-	}
-	return out, nil
-}
-
-func (b *WindowsBackend) ClipboardFiles() ([]string, error) {
-	if r, _, _ := procIsClipboardFormatAvailable.Call(cfHDrop); r == 0 {
-		return nil, nil
-	}
-	if err := b.openClipboard(); err != nil {
-		return nil, err
-	}
-	defer procCloseClipboard.Call()
-	h, _, _ := procGetClipboardData.Call(cfHDrop)
-	if h == 0 {
-		return nil, nil
-	}
-	size, _, _ := procGlobalSize.Call(h)
-	if size == 0 {
-		return nil, nil
-	}
-	p, _, _ := procGlobalLock.Call(h)
-	if p == 0 {
-		return nil, fmt.Errorf("GlobalLock failed")
-	}
-	defer procGlobalUnlock.Call(h)
-	buf := unsafe.Slice((*byte)(unsafe.Pointer(p)), int(size))
-	paths, err := decodeHDrop(buf)
-	if err != nil {
-		return nil, err
-	}
-	return paths, nil
-}
-
-func (b *WindowsBackend) SetClipboardFiles(paths []string) error {
-	data := encodeHDrop(paths)
-	if len(data) == 0 {
-		return nil
-	}
-	h, _, _ := procGlobalAlloc.Call(gmemMoveable, uintptr(len(data)))
-	if h == 0 {
-		return fmt.Errorf("GlobalAlloc failed")
-	}
-	p, _, _ := procGlobalLock.Call(h)
-	if p == 0 {
-		procGlobalFree.Call(h)
-		return fmt.Errorf("GlobalLock failed")
-	}
-	copy(unsafe.Slice((*byte)(unsafe.Pointer(p)), len(data)), data)
-	procGlobalUnlock.Call(h)
-	if err := b.openClipboard(); err != nil {
-		procGlobalFree.Call(h)
-		return err
-	}
-	defer procCloseClipboard.Call()
-	procEmptyClipboard.Call()
-	if r, _, e := procSetClipboardData.Call(cfHDrop, h); r == 0 {
 		procGlobalFree.Call(h)
 		return e
 	}

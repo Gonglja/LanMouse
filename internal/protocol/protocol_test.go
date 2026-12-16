@@ -243,7 +243,7 @@ func TestDFTRRoundTrip(t *testing.T) {
 
 func TestDFTRLimits(t *testing.T) {
 	// Exactly 16GB is accepted.
-	max := uint64(MaxFileClipboardSize)
+	max := uint64(MaxFileTransferSize)
 	if _, err := ParseDFTR(FileStartMessage(1, max, []FileEntry{{Path: "big", Size: max}})); err != nil {
 		t.Fatalf("16GB start rejected: %v", err)
 	}
@@ -260,5 +260,34 @@ func TestDFTRLimits(t *testing.T) {
 	bad := NewWriter(MsgDFileTransfer).U8(FileTransferStart).U32(1).U64(10).U16(1).String("a").U64(9).Bytes()
 	if _, err := ParseDFTR(bad); err == nil {
 		t.Fatal("manifest mismatch must fail")
+	}
+}
+
+func TestClipboardAssemblerAcceptsBitmapID(t *testing.T) {
+	const bitmap = uint8(ClipboardBitmap)
+	clip := &Clipboard{}
+	clip.Set(ClipboardBitmap, []byte("png-bytes"))
+	blob := clip.Marshal()
+	var a ClipboardAssembler
+	chunks := [][]byte{
+		ClipboardChunkMessage(bitmap, 3, ChunkDataStart, []byte(strconv.Itoa(len(blob)))),
+		ClipboardChunkMessage(bitmap, 3, ChunkData, blob),
+		ClipboardChunkMessage(bitmap, 3, ChunkDataEnd, nil),
+	}
+	for i, c := range chunks {
+		done, err := a.Add(c)
+		if err != nil {
+			t.Fatalf("chunk %d: %v", i, err)
+		}
+		if i == len(chunks)-1 && !done {
+			t.Fatal("bitmap clipboard not completed")
+		}
+	}
+	if a.ID != bitmap {
+		t.Fatalf("assembler id = %d, want %d", a.ID, bitmap)
+	}
+	decoded, err := UnmarshalClipboard(a.Data.Bytes(), 0)
+	if err != nil || string(decoded.Get(ClipboardBitmap)) != "png-bytes" {
+		t.Fatalf("decoded bitmap = %q err=%v", decoded.Get(ClipboardBitmap), err)
 	}
 }
