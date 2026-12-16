@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lan-mouse/lan-mouse/internal/config"
+	"github.com/Gonglja/LanMouse/internal/config"
 )
 
 func TestUpdateModeDefaultAndPersist(t *testing.T) {

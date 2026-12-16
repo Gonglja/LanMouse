@@ -137,7 +137,7 @@
   - `build` 作业矩阵 6 平台：`make build GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }}`，上传 `bin/${{ matrix.goos }}-${{ matrix.goarch }}`。
 - [ ] **Step 2:** `release.yml`：
   - 触发 `push: tags: ['v*']`，`permissions: contents: write`。
-  - 矩阵 6 平台：checkout、setup-go、`make build GOOS=... GOARCH=... LDFLAGS="-X github.com/lan-mouse/lan-mouse/internal/version.Version=${GITHUB_REF_NAME#v}"`、`make dist`、上传 artifact。
+  - 矩阵 6 平台：checkout、setup-go、`make build GOOS=... GOARCH=... LDFLAGS="-X github.com/Gonglja/LanMouse/internal/version.Version=${GITHUB_REF_NAME#v}"`、`make dist`、上传 artifact。
   - 汇总作业下载全部 artifact，生成统一 `checksums.txt`，用 `gh release create "$TAG" --title "$TAG" --generate-notes dist/*.zip dist/checksums.txt` 发布。
 - [ ] **Step 3:** 用 `actionlint`（若有）或人工检查 YAML 缩进与矩阵变量。
 

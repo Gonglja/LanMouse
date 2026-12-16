@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	coreapp "github.com/lan-mouse/lan-mouse/app"
+	coreapp "github.com/Gonglja/LanMouse/app"
 )
 
 func joined(tt *ui.Tester) string { return strings.Join(tt.Texts(), " | ") }

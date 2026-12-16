@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/lan-mouse/lan-mouse/internal/logging"
+	"github.com/Gonglja/LanMouse/internal/logging"
 )
 
 // PeerPolicy controls first-use fingerprint handling.

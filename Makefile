@@ -31,7 +31,7 @@ OUTDIR := $(BINDIR)/$(GOOS)-$(GOARCH)
 TARGETS := $(addprefix $(OUTDIR)/,$(addsuffix $(EXE),$(BINARIES)))
 
 VERSION ?= $(shell git describe --tags --always 2>/dev/null | sed 's/^v//')
-VERSION_LDFLAGS := -X github.com/lan-mouse/lan-mouse/internal/version.Version=$(VERSION)
+VERSION_LDFLAGS := -X github.com/Gonglja/LanMouse/internal/version.Version=$(VERSION)
 VERSIONCODE ?= 1
 APK_NAME := lan-mouse-$(VERSION)-android.apk
 ANDROID_RELEASE_APK := android/app/build/outputs/apk/release/app-release.apk

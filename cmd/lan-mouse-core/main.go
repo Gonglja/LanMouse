@@ -8,11 +8,11 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/lan-mouse/lan-mouse/app"
-	"github.com/lan-mouse/lan-mouse/internal/input"
-	"github.com/lan-mouse/lan-mouse/internal/logging"
-	"github.com/lan-mouse/lan-mouse/internal/version"
-	"github.com/lan-mouse/lan-mouse/internal/winservice"
+	"github.com/Gonglja/LanMouse/app"
+	"github.com/Gonglja/LanMouse/internal/input"
+	"github.com/Gonglja/LanMouse/internal/logging"
+	"github.com/Gonglja/LanMouse/internal/version"
+	"github.com/Gonglja/LanMouse/internal/winservice"
 )
 
 func main() {

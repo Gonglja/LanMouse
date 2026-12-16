@@ -7,13 +7,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lan-mouse/lan-mouse/internal/client"
-	"github.com/lan-mouse/lan-mouse/internal/config"
-	"github.com/lan-mouse/lan-mouse/internal/input"
-	"github.com/lan-mouse/lan-mouse/internal/logging"
-	"github.com/lan-mouse/lan-mouse/internal/secure"
-	"github.com/lan-mouse/lan-mouse/internal/server"
-	"github.com/lan-mouse/lan-mouse/serverconfig"
+	"github.com/Gonglja/LanMouse/internal/client"
+	"github.com/Gonglja/LanMouse/internal/config"
+	"github.com/Gonglja/LanMouse/internal/input"
+	"github.com/Gonglja/LanMouse/internal/logging"
+	"github.com/Gonglja/LanMouse/internal/secure"
+	"github.com/Gonglja/LanMouse/internal/server"
+	"github.com/Gonglja/LanMouse/serverconfig"
 )
 
 // clipBackend is a headless backend whose clipboard polls like Windows: every

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lan-mouse/lan-mouse/internal/secure"
+	"github.com/Gonglja/LanMouse/internal/secure"
 )
 
 func testServerTLS(t *testing.T) *tls.Config {

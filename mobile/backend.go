@@ -5,7 +5,7 @@ import (
 	"image"
 	"sync"
 
-	"github.com/lan-mouse/lan-mouse/internal/input"
+	"github.com/Gonglja/LanMouse/internal/input"
 )
 
 const maxMobileClipboard = 1 << 20

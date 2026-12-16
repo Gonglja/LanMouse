@@ -3,8 +3,8 @@ package config
 import (
 	"strconv"
 
-	"github.com/lan-mouse/lan-mouse/internal/layout"
-	"github.com/lan-mouse/lan-mouse/serverconfig"
+	"github.com/Gonglja/LanMouse/internal/layout"
+	"github.com/Gonglja/LanMouse/serverconfig"
 )
 
 // InternalScreen is one cell in the GUI grid configuration.

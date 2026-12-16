@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/lan-mouse/lan-mouse/serverconfig"
+	"github.com/Gonglja/LanMouse/serverconfig"
 )
 
 // Manager coordinates the main settings file and state file.

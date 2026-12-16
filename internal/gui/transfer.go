@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/lan-mouse/lan-mouse/internal/fileclip"
+	"github.com/Gonglja/LanMouse/internal/fileclip"
 )
 
 func formatBytes(n uint64) string {

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lan-mouse/lan-mouse/internal/protocol"
+	"github.com/Gonglja/LanMouse/internal/protocol"
 )
 
 func writeFile(t *testing.T, path string, data []byte) {

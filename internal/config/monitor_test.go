@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lan-mouse/lan-mouse/internal/layout"
+	"github.com/Gonglja/LanMouse/internal/layout"
 )
 
 func TestMonitorsYAMLRoundTrip(t *testing.T) {

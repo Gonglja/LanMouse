@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/lan-mouse/lan-mouse/serverconfig"
+	"github.com/Gonglja/LanMouse/serverconfig"
 )
 
 func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }

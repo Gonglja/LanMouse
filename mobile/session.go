@@ -8,10 +8,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lan-mouse/lan-mouse/internal/client"
-	"github.com/lan-mouse/lan-mouse/internal/config"
-	"github.com/lan-mouse/lan-mouse/internal/input"
-	"github.com/lan-mouse/lan-mouse/internal/logging"
+	"github.com/Gonglja/LanMouse/internal/client"
+	"github.com/Gonglja/LanMouse/internal/config"
+	"github.com/Gonglja/LanMouse/internal/input"
+	"github.com/Gonglja/LanMouse/internal/logging"
 )
 
 // Session owns one Android client connection lifecycle.

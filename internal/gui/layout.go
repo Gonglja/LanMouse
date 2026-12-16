@@ -7,8 +7,8 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/lan-mouse/lan-mouse/internal/layout"
-	dc "github.com/lan-mouse/lan-mouse/serverconfig"
+	"github.com/Gonglja/LanMouse/internal/layout"
+	dc "github.com/Gonglja/LanMouse/serverconfig"
 )
 
 const (

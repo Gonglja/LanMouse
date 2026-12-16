@@ -9,9 +9,9 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/lan-mouse/lan-mouse/internal/fileclip"
-	"github.com/lan-mouse/lan-mouse/internal/hotkey"
-	"github.com/lan-mouse/lan-mouse/internal/version"
+	"github.com/Gonglja/LanMouse/internal/fileclip"
+	"github.com/Gonglja/LanMouse/internal/hotkey"
+	"github.com/Gonglja/LanMouse/internal/version"
 )
 
 var (

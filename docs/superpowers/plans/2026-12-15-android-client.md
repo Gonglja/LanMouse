@@ -312,7 +312,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lan-mouse/lan-mouse/internal/secure"
+	"github.com/Gonglja/LanMouse/internal/secure"
 )
 
 var errFingerprintChanged = errors.New("server certificate fingerprint changed")
@@ -455,7 +455,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/lan-mouse/lan-mouse/internal/input"
+	"github.com/Gonglja/LanMouse/internal/input"
 )
 
 type recordBridge struct {
@@ -626,7 +626,7 @@ import (
 	"image"
 	"sync"
 
-	"github.com/lan-mouse/lan-mouse/internal/input"
+	"github.com/Gonglja/LanMouse/internal/input"
 )
 
 const maxMobileClipboard = 1 << 20
@@ -957,10 +957,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lan-mouse/lan-mouse/internal/client"
-	"github.com/lan-mouse/lan-mouse/internal/config"
-	"github.com/lan-mouse/lan-mouse/internal/input"
-	"github.com/lan-mouse/lan-mouse/internal/logging"
+	"github.com/Gonglja/LanMouse/internal/client"
+	"github.com/Gonglja/LanMouse/internal/config"
+	"github.com/Gonglja/LanMouse/internal/input"
+	"github.com/Gonglja/LanMouse/internal/logging"
 )
 
 // Session owns one Android client connection lifecycle.

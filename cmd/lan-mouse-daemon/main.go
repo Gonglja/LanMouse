@@ -13,10 +13,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/lan-mouse/lan-mouse/internal/config"
-	"github.com/lan-mouse/lan-mouse/internal/ipc"
-	"github.com/lan-mouse/lan-mouse/internal/logging"
-	"github.com/lan-mouse/lan-mouse/internal/version"
+	"github.com/Gonglja/LanMouse/internal/config"
+	"github.com/Gonglja/LanMouse/internal/ipc"
+	"github.com/Gonglja/LanMouse/internal/logging"
+	"github.com/Gonglja/LanMouse/internal/version"
 )
 
 type daemon struct {

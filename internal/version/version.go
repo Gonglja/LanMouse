@@ -4,7 +4,7 @@ package version
 import "runtime"
 
 // Version is the product version. The release version comes from the git tag:
-// builds inject it with -ldflags "-X github.com/lan-mouse/lan-mouse/internal/version.Version=<v>"
+// builds inject it with -ldflags "-X github.com/Gonglja/LanMouse/internal/version.Version=<v>"
 // (see the Makefile). Direct go builds keep the "dev" placeholder.
 var Version = "dev"
 

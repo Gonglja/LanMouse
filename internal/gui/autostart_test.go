@@ -4,8 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lan-mouse/lan-mouse/internal/autostart"
-	"github.com/lan-mouse/lan-mouse/internal/config"
+	"github.com/Gonglja/LanMouse/internal/autostart"
+	"github.com/Gonglja/LanMouse/internal/config"
 )
 
 func stubAutoStart(t *testing.T) *[]bool {

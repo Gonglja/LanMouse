@@ -16,7 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/lan-mouse/lan-mouse/internal/protocol"
+	"github.com/Gonglja/LanMouse/internal/protocol"
 )
 
 // ErrCanceled is returned by a sender when the transfer was canceled.

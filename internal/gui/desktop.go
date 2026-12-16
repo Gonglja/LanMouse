@@ -6,7 +6,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/lan-mouse/lan-mouse/internal/version"
+	"github.com/Gonglja/LanMouse/internal/version"
 )
 
 func titleWord(s string) string {

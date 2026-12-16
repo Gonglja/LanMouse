@@ -16,17 +16,17 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/lan-mouse/lan-mouse/app"
-	"github.com/lan-mouse/lan-mouse/internal/autostart"
-	"github.com/lan-mouse/lan-mouse/internal/config"
-	"github.com/lan-mouse/lan-mouse/internal/fileclip"
-	"github.com/lan-mouse/lan-mouse/internal/layout"
-	"github.com/lan-mouse/lan-mouse/internal/logging"
-	"github.com/lan-mouse/lan-mouse/internal/protocol"
-	"github.com/lan-mouse/lan-mouse/internal/secure"
-	"github.com/lan-mouse/lan-mouse/internal/updater"
-	"github.com/lan-mouse/lan-mouse/internal/version"
-	dc "github.com/lan-mouse/lan-mouse/serverconfig"
+	"github.com/Gonglja/LanMouse/app"
+	"github.com/Gonglja/LanMouse/internal/autostart"
+	"github.com/Gonglja/LanMouse/internal/config"
+	"github.com/Gonglja/LanMouse/internal/fileclip"
+	"github.com/Gonglja/LanMouse/internal/layout"
+	"github.com/Gonglja/LanMouse/internal/logging"
+	"github.com/Gonglja/LanMouse/internal/protocol"
+	"github.com/Gonglja/LanMouse/internal/secure"
+	"github.com/Gonglja/LanMouse/internal/updater"
+	"github.com/Gonglja/LanMouse/internal/version"
+	dc "github.com/Gonglja/LanMouse/serverconfig"
 )
 
 const (

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/lan-mouse/lan-mouse/serverconfig"
+	"github.com/Gonglja/LanMouse/serverconfig"
 )
 
 // CondKind identifies a condition node in the boolean condition AST.

@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/lan-mouse/lan-mouse/internal/input"
+	"github.com/Gonglja/LanMouse/internal/input"
 )
 
 type recordBridge struct {

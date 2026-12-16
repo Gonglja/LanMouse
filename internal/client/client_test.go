@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lan-mouse/lan-mouse/internal/fileclip"
-	"github.com/lan-mouse/lan-mouse/internal/input"
-	"github.com/lan-mouse/lan-mouse/internal/protocol"
-	"github.com/lan-mouse/lan-mouse/internal/secure"
-	"github.com/lan-mouse/lan-mouse/internal/transport"
+	"github.com/Gonglja/LanMouse/internal/fileclip"
+	"github.com/Gonglja/LanMouse/internal/input"
+	"github.com/Gonglja/LanMouse/internal/protocol"
+	"github.com/Gonglja/LanMouse/internal/secure"
+	"github.com/Gonglja/LanMouse/internal/transport"
 )
 
 func TestApplyOptions(t *testing.T) {

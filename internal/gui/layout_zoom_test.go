@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/lan-mouse/lan-mouse/internal/layout"
+	"github.com/Gonglja/LanMouse/internal/layout"
 )
 
 func TestLayoutZoomControlsAndWheel(t *testing.T) {

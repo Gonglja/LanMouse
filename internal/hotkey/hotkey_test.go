@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lan-mouse/lan-mouse/internal/input"
-	"github.com/lan-mouse/lan-mouse/serverconfig"
+	"github.com/Gonglja/LanMouse/internal/input"
+	"github.com/Gonglja/LanMouse/serverconfig"
 )
 
 func TestParseKeystrokeRule(t *testing.T) {

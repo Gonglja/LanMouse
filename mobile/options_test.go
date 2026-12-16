@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/lan-mouse/lan-mouse/internal/config"
+	"github.com/Gonglja/LanMouse/internal/config"
 )
 
 func TestApplyClientSettings(t *testing.T) {

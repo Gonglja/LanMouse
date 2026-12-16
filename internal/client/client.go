@@ -11,13 +11,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lan-mouse/lan-mouse/internal/config"
-	"github.com/lan-mouse/lan-mouse/internal/fileclip"
-	"github.com/lan-mouse/lan-mouse/internal/input"
-	"github.com/lan-mouse/lan-mouse/internal/layout"
-	"github.com/lan-mouse/lan-mouse/internal/logging"
-	"github.com/lan-mouse/lan-mouse/internal/protocol"
-	"github.com/lan-mouse/lan-mouse/internal/transport"
+	"github.com/Gonglja/LanMouse/internal/config"
+	"github.com/Gonglja/LanMouse/internal/fileclip"
+	"github.com/Gonglja/LanMouse/internal/input"
+	"github.com/Gonglja/LanMouse/internal/layout"
+	"github.com/Gonglja/LanMouse/internal/logging"
+	"github.com/Gonglja/LanMouse/internal/protocol"
+	"github.com/Gonglja/LanMouse/internal/transport"
 )
 
 // Options configures a secondary client.

@@ -5,8 +5,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/lan-mouse/lan-mouse/internal/hotkey"
-	dc "github.com/lan-mouse/lan-mouse/serverconfig"
+	"github.com/Gonglja/LanMouse/internal/hotkey"
+	dc "github.com/Gonglja/LanMouse/serverconfig"
 )
 
 // hotkeyRow is one rule as shown in the GUI hotkey list.

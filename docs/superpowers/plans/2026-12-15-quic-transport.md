@@ -99,7 +99,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lan-mouse/lan-mouse/internal/secure"
+	"github.com/Gonglja/LanMouse/internal/secure"
 )
 
 func testServerTLS(t *testing.T) *tls.Config {
@@ -445,7 +445,7 @@ git commit -m "feat: add TCP/QUIC transport abstraction with StreamConn adapter"
 
 - [ ] **Step 1: Write the failing tests**
 
-Add to `internal/server/server_test.go` (add imports `context`, `path/filepath`, `github.com/lan-mouse/lan-mouse/internal/secure`, `github.com/lan-mouse/lan-mouse/internal/transport`):
+Add to `internal/server/server_test.go` (add imports `context`, `path/filepath`, `github.com/Gonglja/LanMouse/internal/secure`, `github.com/Gonglja/LanMouse/internal/transport`):
 
 ```go
 func testQUICServer(t *testing.T) *Server {
@@ -519,7 +519,7 @@ Expected: FAIL — `unknown field QUIC in struct literal of type Options`
 
 In `internal/server/server.go`:
 
-1. Add import `"github.com/lan-mouse/lan-mouse/internal/transport"`.
+1. Add import `"github.com/Gonglja/LanMouse/internal/transport"`.
 2. In `Options`, add after `TLSConfig *tls.Config`:
 
 ```go
@@ -625,7 +625,7 @@ git commit -m "feat: serve QUIC on the server TCP port"
 
 - [ ] **Step 1: Write the failing tests**
 
-Add to `internal/client/client_test.go` (add imports `context`, `crypto/tls`, `errors`, `path/filepath`, `time`, `github.com/lan-mouse/lan-mouse/internal/secure`, `github.com/lan-mouse/lan-mouse/internal/transport`):
+Add to `internal/client/client_test.go` (add imports `context`, `crypto/tls`, `errors`, `path/filepath`, `time`, `github.com/Gonglja/LanMouse/internal/secure`, `github.com/Gonglja/LanMouse/internal/transport`):
 
 ```go
 func clientTestTLS(t *testing.T, peerCheck bool, prompt func(string) bool) *tls.Config {
@@ -718,7 +718,7 @@ Expected: FAIL — `unknown field QUIC`, `c.quicProbeTimeout undefined`, `c.dial
 
 In `internal/client/client.go`:
 
-1. Add imports `"context"`, `"github.com/lan-mouse/lan-mouse/internal/transport"`. Remove `"crypto/tls"` only if no longer used — `Options.TLSConfig *tls.Config` still uses it, so keep.
+1. Add imports `"context"`, `"github.com/Gonglja/LanMouse/internal/transport"`. Remove `"crypto/tls"` only if no longer used — `Options.TLSConfig *tls.Config` still uses it, so keep.
 2. In `Options`, add after `TLSConfig *tls.Config`:
 
 ```go
@@ -824,7 +824,7 @@ git commit -m "feat: client QUIC-first dialing with TCP fallback and rejection g
 
 - [ ] **Step 1: Write the failing test**
 
-Add to `app/app_test.go` (new imports: `"path/filepath"`, `"github.com/lan-mouse/lan-mouse/internal/config"` already present):
+Add to `app/app_test.go` (new imports: `"path/filepath"`, `"github.com/Gonglja/LanMouse/internal/config"` already present):
 
 ```go
 func TestQUICDisabledWhenTLSDisabled(t *testing.T) {
@@ -847,7 +847,7 @@ func TestQUICDisabledWhenTLSDisabled(t *testing.T) {
 }
 ```
 
-Add import `"github.com/lan-mouse/lan-mouse/internal/logging"` to `app/app_test.go`.
+Add import `"github.com/Gonglja/LanMouse/internal/logging"` to `app/app_test.go`.
 
 - [ ] **Step 2: Run test to verify it fails**
 

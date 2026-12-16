@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/lan-mouse/lan-mouse/internal/version"
+	"github.com/Gonglja/LanMouse/internal/version"
 )
 
 // Binaries lists the executables shipped in every release archive.

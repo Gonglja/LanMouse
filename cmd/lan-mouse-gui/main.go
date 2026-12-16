@@ -7,11 +7,11 @@ import (
 	"os"
 	"strconv"
 
-	"github.com/lan-mouse/lan-mouse/internal/autostart"
-	"github.com/lan-mouse/lan-mouse/internal/gui"
-	"github.com/lan-mouse/lan-mouse/internal/input"
-	"github.com/lan-mouse/lan-mouse/internal/updater"
-	"github.com/lan-mouse/lan-mouse/internal/winservice"
+	"github.com/Gonglja/LanMouse/internal/autostart"
+	"github.com/Gonglja/LanMouse/internal/gui"
+	"github.com/Gonglja/LanMouse/internal/input"
+	"github.com/Gonglja/LanMouse/internal/updater"
+	"github.com/Gonglja/LanMouse/internal/winservice"
 )
 
 func main() {

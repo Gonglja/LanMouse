@@ -3,7 +3,7 @@ package layout
 import (
 	"math"
 
-	"github.com/lan-mouse/lan-mouse/serverconfig"
+	"github.com/Gonglja/LanMouse/serverconfig"
 )
 
 // Monitor is one screen placed in a virtual desktop in device pixels.

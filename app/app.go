@@ -11,17 +11,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lan-mouse/lan-mouse/internal/client"
-	"github.com/lan-mouse/lan-mouse/internal/config"
-	"github.com/lan-mouse/lan-mouse/internal/fileclip"
-	"github.com/lan-mouse/lan-mouse/internal/hotkey"
-	"github.com/lan-mouse/lan-mouse/internal/input"
-	"github.com/lan-mouse/lan-mouse/internal/ipc"
-	"github.com/lan-mouse/lan-mouse/internal/logging"
-	"github.com/lan-mouse/lan-mouse/internal/secure"
-	"github.com/lan-mouse/lan-mouse/internal/server"
-	"github.com/lan-mouse/lan-mouse/internal/version"
-	"github.com/lan-mouse/lan-mouse/serverconfig"
+	"github.com/Gonglja/LanMouse/internal/client"
+	"github.com/Gonglja/LanMouse/internal/config"
+	"github.com/Gonglja/LanMouse/internal/fileclip"
+	"github.com/Gonglja/LanMouse/internal/hotkey"
+	"github.com/Gonglja/LanMouse/internal/input"
+	"github.com/Gonglja/LanMouse/internal/ipc"
+	"github.com/Gonglja/LanMouse/internal/logging"
+	"github.com/Gonglja/LanMouse/internal/secure"
+	"github.com/Gonglja/LanMouse/internal/server"
+	"github.com/Gonglja/LanMouse/internal/version"
+	"github.com/Gonglja/LanMouse/serverconfig"
 )
 
 // Mode selects the core role.

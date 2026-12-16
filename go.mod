@@ -1,4 +1,4 @@
-module github.com/lan-mouse/lan-mouse
+module github.com/Gonglja/LanMouse
 
 go 1.27.3
 

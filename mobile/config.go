@@ -13,7 +13,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lan-mouse/lan-mouse/internal/secure"
+	"github.com/Gonglja/LanMouse/internal/secure"
 )
 
 var errFingerprintChanged = errors.New("server certificate fingerprint changed")

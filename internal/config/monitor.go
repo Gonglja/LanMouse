@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/lan-mouse/lan-mouse/internal/layout"
+	"github.com/Gonglja/LanMouse/internal/layout"
 )
 
 // Monitor aliases the geometry monitor model for convenience.

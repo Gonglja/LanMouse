@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lan-mouse/lan-mouse/internal/fileclip"
+	"github.com/Gonglja/LanMouse/internal/fileclip"
 )
 
 func TestFileTransferFormatting(t *testing.T) {

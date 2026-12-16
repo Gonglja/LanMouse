@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	dc "github.com/lan-mouse/lan-mouse/serverconfig"
+	dc "github.com/Gonglja/LanMouse/serverconfig"
 )
 
 func TestComboFromShortcut(t *testing.T) {

@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/lan-mouse/lan-mouse/internal/config"
-	"github.com/lan-mouse/lan-mouse/internal/updater"
-	"github.com/lan-mouse/lan-mouse/internal/version"
+	"github.com/Gonglja/LanMouse/internal/config"
+	"github.com/Gonglja/LanMouse/internal/updater"
+	"github.com/Gonglja/LanMouse/internal/version"
 )
 
 const (

@@ -19,14 +19,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lan-mouse/lan-mouse/internal/config"
-	"github.com/lan-mouse/lan-mouse/internal/fileclip"
-	"github.com/lan-mouse/lan-mouse/internal/hotkey"
-	"github.com/lan-mouse/lan-mouse/internal/input"
-	"github.com/lan-mouse/lan-mouse/internal/logging"
-	"github.com/lan-mouse/lan-mouse/internal/protocol"
-	"github.com/lan-mouse/lan-mouse/internal/transport"
-	"github.com/lan-mouse/lan-mouse/serverconfig"
+	"github.com/Gonglja/LanMouse/internal/config"
+	"github.com/Gonglja/LanMouse/internal/fileclip"
+	"github.com/Gonglja/LanMouse/internal/hotkey"
+	"github.com/Gonglja/LanMouse/internal/input"
+	"github.com/Gonglja/LanMouse/internal/logging"
+	"github.com/Gonglja/LanMouse/internal/protocol"
+	"github.com/Gonglja/LanMouse/internal/transport"
+	"github.com/Gonglja/LanMouse/serverconfig"
 )
 
 // Options configures a primary server.

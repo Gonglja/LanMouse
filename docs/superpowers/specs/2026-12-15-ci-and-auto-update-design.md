@@ -39,7 +39,7 @@ Go 版本通过 `go-version-file: go.mod` 获取。
   - 压缩包内为平铺的 4 个可执行文件（Windows 带 `.exe`）
 - 生成 `checksums.txt`，每行格式：`<sha256>  <filename>`。
 - 使用 `gh release create` 创建 Release 并上传全部资产（`checksums.txt` 一并上传）。
-- 版本注入：编译时通过 `-ldflags "-X github.com/lan-mouse/lan-mouse/internal/version.Version=<version>"` 写入 `version.Version`（`Version` 由 `const` 改为 `var`）。
+- 版本注入：编译时通过 `-ldflags "-X github.com/Gonglja/LanMouse/internal/version.Version=<version>"` 写入 `version.Version`（`Version` 由 `const` 改为 `var`）。
 
 ### `Makefile`
 

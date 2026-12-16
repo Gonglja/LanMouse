@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lan-mouse/lan-mouse/internal/winservice"
+	"github.com/Gonglja/LanMouse/internal/winservice"
 )
 
 func stubWinService(t *testing.T) (*sync.Mutex, *bool, *string, *[]string) {

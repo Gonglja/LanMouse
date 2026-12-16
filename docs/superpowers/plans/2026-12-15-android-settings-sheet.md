@@ -33,7 +33,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/lan-mouse/lan-mouse/internal/config"
+	"github.com/Gonglja/LanMouse/internal/config"
 )
 
 func TestApplyClientSettings(t *testing.T) {
@@ -109,10 +109,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lan-mouse/lan-mouse/internal/client"
-	"github.com/lan-mouse/lan-mouse/internal/config"
-	"github.com/lan-mouse/lan-mouse/internal/input"
-	"github.com/lan-mouse/lan-mouse/internal/logging"
+	"github.com/Gonglja/LanMouse/internal/client"
+	"github.com/Gonglja/LanMouse/internal/config"
+	"github.com/Gonglja/LanMouse/internal/input"
+	"github.com/Gonglja/LanMouse/internal/logging"
 )
 ```
 
@@ -205,7 +205,7 @@ Run:
 ```bash
 go test ./mobile/...
 ```
-Expected: `ok  github.com/lan-mouse/lan-mouse/mobile`。
+Expected: `ok  github.com/Gonglja/LanMouse/mobile`。
 
 - [ ] **Step 5: Regenerate mobile AAR**
 
