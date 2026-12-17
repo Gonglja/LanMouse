@@ -186,6 +186,7 @@ const (
 	KeyCoreFloatingBall            = "core/floatingBall"
 	KeyCoreUITheme                 = "core/uiTheme"
 	KeyCoreUIAccent                = "core/uiAccent"
+	KeyCoreUILanguage              = "core/uiLanguage"
 	KeyCoreBallDeviceOrder         = "core/ballDeviceOrder"
 	KeyFileTransferReceiveMode     = "fileTransfer/receiveMode"
 	KeyFileTransferReceiveDir      = "fileTransfer/receiveDir"

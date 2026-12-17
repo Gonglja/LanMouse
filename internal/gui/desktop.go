@@ -49,6 +49,13 @@ func Run(autoStart bool) error {
 	mygo.App.OnBeforeQuit(func(_ *mygo.QuitEvent) { a.Shutdown() })
 
 	mygo.App.WhenReady(func() {
+		// Apply the interface language stored in the settings file, since the
+		// language no longer depends on MyGo's own locale file.
+		if a.lang != nil {
+			if tag := normalizeLang(a.lang.Peek()); tag != normalizeLang(mygo.App.Locale()) {
+				mygo.App.SetLocale(tag)
+			}
+		}
 		// Apply the app icon (Dock on macOS, default window/taskbar icon on
 		// Windows and Linux).
 		if err := mygo.App.Dock.SetIcon(appIconPNG); err != nil {

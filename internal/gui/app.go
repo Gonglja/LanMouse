@@ -494,6 +494,11 @@ func (a *App) loadSignals() {
 	a.updateMode.Set(normalizeUpdateMode(v.GetDefaulted(config.KeyCoreUpdateMode)))
 	a.uiThemeMode.Set(normalizeThemeMode(v.GetDefaulted(config.KeyCoreUITheme)))
 	a.uiAccent.Set(normalizeAccent(v.Get(config.KeyCoreUIAccent)))
+	if raw := strings.TrimSpace(v.Get(config.KeyCoreUILanguage)); raw != "" {
+		loc := normalizeLang(raw)
+		a.lang.Set(loc)
+		setUILang(loc)
+	}
 	a.updateLastCheck = parseLastCheck(v.Get(config.KeyCoreUpdateLastCheck))
 	a.updateStatus.Set(formatLastCheck(a.updateLastCheck))
 	a.heartbeatOn.Set(v.BoolDefaulted(config.KeyServerEnableHeartbeat))
@@ -691,6 +696,7 @@ func (a *App) applySettingsFromSignalsWithMode(mode string) error {
 	v.Set(config.KeyCoreUpdateMode, normalizeUpdateMode(a.updateMode.Peek()))
 	v.Set(config.KeyCoreUITheme, normalizeThemeMode(a.uiThemeMode.Peek()))
 	v.Set(config.KeyCoreUIAccent, normalizeAccent(a.uiAccent.Peek()))
+	v.Set(config.KeyCoreUILanguage, normalizeLang(a.lang.Peek()))
 	v.Set(config.KeyServerEnableHeartbeat, boolString(a.heartbeatOn.Peek()))
 	v.Set(config.KeyServerWin32KeepForeground, boolString(a.win32Foreground.Peek()))
 	if err := a.manager.Save(); err != nil {
@@ -747,6 +753,22 @@ func (a *App) applyLanguage() {
 	mygo.App.SetLocale(tag)
 	a.syncLocale(mygo.App.Locale())
 	a.notice.Set(tr("Language changed."))
+}
+
+// savePresentationSettings persists the appearance and language choices at
+// once, so they survive a restart even if the app closes before the poll
+// loop's debounced auto-save runs. It runs on the UI thread.
+func (a *App) savePresentationSettings() bool {
+	v := a.manager.Values
+	v.Set(config.KeyCoreUITheme, normalizeThemeMode(a.uiThemeMode.Peek()))
+	v.Set(config.KeyCoreUIAccent, normalizeAccent(a.uiAccent.Peek()))
+	v.Set(config.KeyCoreUILanguage, normalizeLang(a.lang.Peek()))
+	if err := a.manager.Save(); err != nil {
+		a.notice.Set(err.Error())
+		a.log.Error("could not save appearance settings", "error", err)
+		return false
+	}
+	return true
 }
 
 func (a *App) saveSettings() {

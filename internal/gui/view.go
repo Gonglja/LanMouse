@@ -1095,7 +1095,10 @@ func (a *App) settingsView() {
 	card(tr("General"), func() {
 		ui.Column().Style(settingListStyle).Children(func() {
 			a.settingRow(tr("Interface language"), "", settingControlStyle, func() {
-				ui.SelectNamed(a.lang, []string{"zh-Hans", "en"}, languageName).Label(tr("Interface language")).Style(s.Width(s.Fill))
+				ui.SelectNamed(a.lang, []string{"zh-Hans", "en"}, languageName).Label(tr("Interface language")).Style(s.Width(s.Fill)).OnChange(func() {
+					a.applyLanguage()
+					a.savePresentationSettings()
+				})
 			})
 			ui.Divider()
 			a.settingToggleRowChange(tr("Launch at login"), tr("Start automatically when you sign in, using the last role."), a.autoStart, a.onAutoStartToggled)
@@ -1106,7 +1109,9 @@ func (a *App) settingsView() {
 			a.settingRow(tr("Theme mode"), tr("Follow the system, or pin the window to light or dark."), settingControlStyle, func() {
 				ui.SelectNamed(a.uiThemeMode, []string{"system", "light", "dark"}, themeModeName).Label(tr("Theme mode")).Style(s.Width(s.Fill)).OnChange(func() {
 					a.applyTheme()
-					a.notice.Set(tr("Theme updated."))
+					if a.savePresentationSettings() {
+						a.notice.Set(tr("Theme updated."))
+					}
 				})
 			})
 			ui.Divider()
@@ -1130,6 +1135,7 @@ func (a *App) settingsView() {
 							OnClick(func() {
 								a.uiAccent.Set(p.name)
 								a.applyTheme()
+								a.savePresentationSettings()
 							})
 					}
 				})
